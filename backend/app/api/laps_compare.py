@@ -40,9 +40,9 @@ from app.models.lap_comparison import (
 )
 from app.models.telemetry import Lap, Session
 from app.repositories import TelemetryRepository
-from app.services.lap_comparison.alignment import align_lap, build_distance_grid, max_distance
+from app.services.lap_comparison.alignment import align_laps
 from app.services.lap_comparison.delta import compute_delta_ms
-from app.services.lap_comparison.sectors import compute_sector_deltas
+from app.services.lap_comparison.sectors import compute_lap_sector_deltas, compute_sector_deltas
 from app.services.lap_comparison.validation import (
     LapComparisonError,
     collect_warnings,
@@ -151,10 +151,14 @@ def compare_laps(
     except LapComparisonError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    grid = build_distance_grid(max_distance(samples_a), max_distance(samples_b), resolution)
-    aligned_a = align_lap(samples_a, grid)
-    aligned_b = align_lap(samples_b, grid)
+    alignment = align_laps(lap_a_model, samples_a, lap_b_model, samples_b, resolution)
+    grid, aligned_a, aligned_b = alignment.grid, alignment.lap_a, alignment.lap_b
     delta_ms = compute_delta_ms(aligned_a, aligned_b)
+    sectors = (
+        compute_lap_sector_deltas(lap_a_model, lap_b_model)
+        if alignment.progress_aligned
+        else compute_sector_deltas(lap_a_model, samples_a, grid, delta_ms)
+    )
 
     warnings = collect_warnings(lap_a_model, lap_b_model)
     circuit_warning = _circuit_mismatch_warning(session_a, session_b)
@@ -176,6 +180,6 @@ def compare_laps(
             )
             for channel in COMPARE_CHANNELS
         },
-        sectors=compute_sector_deltas(lap_a_model, samples_a, grid, delta_ms),
+        sectors=sectors,
         warnings=warnings,
     )

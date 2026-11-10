@@ -14,6 +14,8 @@ to (dropped per the URL-implied-field convention, docs/api-model.md) --
 so there is nothing for this endpoint to violate, structurally.
 """
 
+import math
+
 from app.models.lap_comparison import ComparisonWarning, WarningCode
 from app.models.telemetry import Lap, TelemetrySample
 from app.services.session_analytics.filtering import classify_lap
@@ -29,6 +31,19 @@ class EmptyTelemetryError(LapComparisonError):
     def __init__(self, lap_label: str) -> None:
         self.lap_label = lap_label
         super().__init__(f"Lap {lap_label} has no telemetry samples to compare.")
+
+
+class NonFiniteTelemetryError(LapComparisonError):
+    """Raised when a lap has a missing (NaN) or infinite distance or time value."""
+
+    def __init__(self, lap_label: str, index: int) -> None:
+        self.lap_label = lap_label
+        self.index = index
+        super().__init__(
+            f"Lap {lap_label}: telemetry sample {index} has a missing or non-finite "
+            "distance or time value; the comparison has been rejected rather "
+            "than silently repaired."
+        )
 
 
 class NonMonotonicDistanceError(LapComparisonError):
@@ -52,7 +67,7 @@ class NonMonotonicDistanceError(LapComparisonError):
 
 def validate_monotonic(samples: list[TelemetrySample], *, lap_label: str) -> None:
     """Reject (never repair) a lap whose distance decreases anywhere in
-    chronological order.
+    chronological order, or that has a missing/non-finite distance or time.
 
     ParquetRepository.get_telemetry() returns samples sorted by distance_m
     (for the track map / single-lap chart's own needs), not by time --
@@ -63,6 +78,12 @@ def validate_monotonic(samples: list[TelemetrySample], *, lap_label: str) -> Non
     """
     if not samples:
         raise EmptyTelemetryError(lap_label)
+
+    # NaN compares False against everything, so a missing value would pass
+    # the ordering check below unnoticed and then poison np.interp.
+    for index, sample in enumerate(samples):
+        if not (math.isfinite(sample.distance_m) and math.isfinite(sample.time_seconds)):
+            raise NonFiniteTelemetryError(lap_label, index)
 
     ordered = sorted(samples, key=lambda sample: sample.time_seconds)
     previous = ordered[0]

@@ -5,6 +5,7 @@ import pytest
 from app.models.lap_comparison import WarningCode
 from app.services.lap_comparison.validation import (
     EmptyTelemetryError,
+    NonFiniteTelemetryError,
     NonMonotonicDistanceError,
     collect_warnings,
     validate_monotonic,
@@ -56,6 +57,45 @@ def test_validate_monotonic_checks_chronological_order_not_input_order() -> None
 
     with pytest.raises(NonMonotonicDistanceError):
         validate_monotonic(distance_sorted, lap_label="A")
+
+
+@pytest.mark.parametrize(
+    "bad_field,bad_value",
+    [
+        ("distance_m", float("nan")),
+        ("time_seconds", float("nan")),
+        ("distance_m", float("inf")),
+    ],
+)
+def test_validate_monotonic_rejects_missing_or_non_finite_values(
+    bad_field: str, bad_value: float
+) -> None:
+    # NaN compares False against everything, so without an explicit check a
+    # missing value would slip past the ordering check and poison np.interp.
+    samples = [
+        sample(distance_m=0.0, time_seconds=0.0),
+        sample(**{"distance_m": 50.0, "time_seconds": 1.0, bad_field: bad_value}),
+        sample(distance_m=100.0, time_seconds=2.0),
+    ]
+
+    with pytest.raises(NonFiniteTelemetryError) as excinfo:
+        validate_monotonic(samples, lap_label="B")
+
+    assert excinfo.value.lap_label == "B"
+    assert excinfo.value.index == 1
+
+
+def test_validate_monotonic_accepts_duplicate_distances_while_stationary() -> None:
+    # Equal consecutive distances (a stationary car) are not a decrease;
+    # alignment handles them by first arrival.
+    samples = [
+        sample(distance_m=0.0, time_seconds=0.0),
+        sample(distance_m=50.0, time_seconds=1.0),
+        sample(distance_m=50.0, time_seconds=1.5),
+        sample(distance_m=100.0, time_seconds=2.5),
+    ]
+
+    validate_monotonic(samples, lap_label="A")  # must not raise
 
 
 def test_validate_monotonic_rejects_empty_telemetry() -> None:

@@ -104,7 +104,16 @@ class LapComparisonResponse(ApiModel):
     lap_a: Lap
     lap_b: Lap
     compared_distance_m: float
-    distance_m: list[float]
+    distance_m: list[float] = Field(
+        description=(
+            "Shared comparison grid, in metres along lap A's own distance "
+            "from its start line. When both laps' telemetry covers the whole "
+            "timed lap, lap B is mapped onto this axis between the start, "
+            "sector and finish timing lines (docs/adr/0012), so both laps "
+            "reach their finish at the last point; otherwise the grid is raw "
+            "distance truncated at the shorter lap."
+        )
+    )
     delta_ms: list[float] = Field(
         description=(
             "Cumulative time delta at each distance_m grid point, in "

@@ -1,20 +1,27 @@
-"""Per-sector delta aggregation for two-lap comparison (M6).
+"""Per-sector delta aggregation for two-lap comparison (M6; per-lap
+sector boundaries added by the lap-delta correctness fix,
+docs/adr/0012-lap-comparison-progress-alignment.md).
 
 Only sector *times* exist anywhere in the current schema (Phase 0
 finding: sector_1_seconds/sector_2_seconds/sector_3_seconds on Lap) --
 there is no sector-boundary *distance* in either the backend or pipeline
-models. This module derives boundary distances from lap A's own
-telemetry (lap A is the UX's designated "reference" lap, per
-docs/m6-design-review.md §1.1) by inverting the same distance<->time
-relationship alignment.py already interpolates: np.interp with the x/y
-arrays swapped (query by time, return distance), not new interpolation
-logic.
+models.
 
-Using lap A's boundaries for both laps is a deliberate choice, not an
-oversight: there's no independent source of "where sector 1 actually
-ends" to reconcile two laps against, so lap A is treated as the single
-source of truth for where the boundaries are, and delta_ms (already a
-pure function of distance) is sampled at those points for both laps.
+compute_lap_sector_deltas() is used whenever alignment.align_laps()
+produced a timing-line anchored alignment. Each lap's sector boundaries
+are that lap's own cumulative sector times -- the moments that car
+crossed the physical sector lines -- so each sector compares the time
+each driver actually spent between the same two lines. The anchored
+delta curve passes through exactly these values at the sector lines, so
+the table and the chart agree, and the three sectors sum to the
+lap-time difference.
+
+compute_sector_deltas() is the original M6 method, kept only for the
+raw-distance fallback alignment (laps whose telemetry span can't be
+verified against an official lap time). It derives boundary distances
+from lap A's telemetry alone and reads both laps' delta at those raw
+distances -- which is only meaningful when both laps' distance axes
+agree, and is why it is no longer used for verified laps.
 """
 
 from typing import Literal
@@ -85,4 +92,34 @@ def compute_sector_deltas(
             )
         )
         previous_delta = float(boundary_delta)
+    return sectors
+
+
+def _faster(delta_ms: float) -> Literal["a", "b"]:
+    """Sign convention shared with delta.compute_delta_ms: positive (or
+    zero) delta_ms means lap A was faster over that segment."""
+    return "a" if delta_ms >= 0 else "b"
+
+
+def compute_lap_sector_deltas(lap_a: Lap, lap_b: Lap) -> list[SectorDelta]:
+    """Per-sector delta_ms from each lap's own sector boundaries.
+
+    delta_ms for sector k = (lap B's time in sector k - lap A's) * 1000,
+    the same sign convention as the cumulative delta. Only sectors both
+    laps have a time for are returned (stopping at the first sector either
+    lap is missing), so nothing is guessed.
+    """
+    boundaries_a = _cumulative_sector_boundaries(lap_a)
+    boundaries_b = _cumulative_sector_boundaries(lap_b)
+
+    sectors: list[SectorDelta] = []
+    previous_a = previous_b = 0.0
+    for sector_number, boundary_a, boundary_b in zip(
+        _SECTOR_NUMBERS, boundaries_a, boundaries_b, strict=False
+    ):
+        segment_delta = ((boundary_b - previous_b) - (boundary_a - previous_a)) * 1000.0
+        sectors.append(
+            SectorDelta(sector=sector_number, delta_ms=segment_delta, faster=_faster(segment_delta))
+        )
+        previous_a, previous_b = boundary_a, boundary_b
     return sectors

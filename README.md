@@ -460,6 +460,16 @@ defect; don't assume a Postgres-connection failure locally reflects CI's actual 
 No test in any workspace hits the network or a real external service — pipeline/backend tests run
 against recorded fixtures, and frontend tests mock the API client.
 
+**Real-data validation (local only, not part of CI).** `backend/tests/test_lap_comparison_real_data.py`
+checks lap comparison against official timing on your locally ingested dataset (every 2024
+qualifying session, pole vs P2). It is skipped unless explicitly enabled, needs no network, and no
+F1 data is committed for it:
+
+```sh
+cd backend
+PITWALL_REAL_DATA_VALIDATION=1 uv run pytest tests/test_lap_comparison_real_data.py
+```
+
 ## Documentation Map
 
 | Document | Authoritative for |
@@ -539,6 +549,7 @@ decision.
 | [0009](docs/adr/0009-internal-api-schema-boundary.md) | Internal API schema boundary (anti-corruption layer) |
 | [0010](docs/adr/0010-react-router-over-tanstack-router.md) | react-router-dom over TanStack Router |
 | [0011](docs/adr/0011-hybrid-storage-architecture.md) | Hybrid Parquet + PostgreSQL storage for race-strategy data |
+| [0012](docs/adr/0012-lap-comparison-progress-alignment.md) | Timing-line anchored progress alignment for lap comparison (supersedes M6's raw-distance grid) |
 
 ## Disclaimer
 

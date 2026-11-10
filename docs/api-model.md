@@ -122,6 +122,14 @@ doesn't exist. `WarningCode.DIFFERENT_CIRCUIT` — a non-blocking (200, not 4xx)
 sessions' `Session.location` values differ: comparison stays allowed and computed, this only tells
 the frontend to hide track-outline rendering for a lap that never drove that circuit.
 
+Alignment (ADR-0012): when both laps' telemetry spans match their official lap times, `distance_m`
+is metres along lap A's own lap, lap B is mapped onto it between the start, sector and finish timing
+lines, `compared_distance_m` is lap A's full lap distance, `delta_ms[-1]` equals the official
+lap-time difference, and `sectors` compare each lap's own official sector times. Otherwise (out-laps,
+in-laps, untimed laps) the original M6 raw-distance grid truncated at the shorter lap is used.
+Missing/non-finite telemetry distance or time values are rejected with 422, like non-monotonic
+distance.
+
 ## M15 addition: cross-session stint/tyre-strategy comparison
 
 `GET /stints/compare` reads `session_id_a`/`driver_a`/`session_id_b`/`driver_b` query params (same
