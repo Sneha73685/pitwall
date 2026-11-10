@@ -26,6 +26,9 @@ services:
     ports:
       - "8000:8000"
     volumes:
+      # Source only: the image's Python environment lives at /opt/venv
+      # (UV_PROJECT_ENVIRONMENT in backend/Dockerfile), outside this mount,
+      # so the container never touches the host's backend/.venv.
       - ./backend:/app
       - ./data:/data
     environment:
@@ -54,6 +57,8 @@ services:
     profiles:
       - tools
     volumes:
+      # Same arrangement as backend: environment at /opt/venv, so the host's
+      # pipeline/.venv is never touched.
       - ./pipeline:/app
       - ./data:/data
     environment:

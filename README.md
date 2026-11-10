@@ -427,7 +427,13 @@ docker compose up
 ```
 
 Starts `postgres` (healthchecked), `backend`, and `frontend` together — `backend` waits for
-`postgres` to be healthy, `frontend` waits for `backend`. The schema still needs migrating once:
+`postgres` to be healthy, `frontend` waits for `backend`. Run `docker compose build` (add
+`--profile tools` to include `pipeline`) after changing dependencies. The backend and pipeline
+images run Python 3.10 (matching `.python-version` and CI) and install exactly what `uv.lock` pins
+(`uv sync --locked`); a stale lockfile fails the build instead of being re-resolved. Source is
+bind-mounted for hot reload, but each container's environment lives at `/opt/venv`, outside the
+mount, so Docker never touches your local `backend/.venv` or `pipeline/.venv`. The schema still
+needs migrating once:
 
 ```sh
 docker compose run --rm pipeline uv run python -m pitwall_pipeline.migrate
@@ -514,8 +520,7 @@ picking any of it up again should start from fresh evidence, not from this list 
   build something on its own.
 - **Minor technical debt**, tracked in [`docs/backlog.md`](docs/backlog.md): a CI workflow
   `permissions:` block, a couple of frontend test files missing empty-state coverage, the
-  measured-but-unaddressed per-call cost of one telemetry repository method, a Python-version
-  mismatch between the Dockerfiles and CI.
+  measured-but-unaddressed per-call cost of one telemetry repository method.
 - **Longer-term roadmap** (V4/V5 in the original plan): deterministic engineering-insight generation
   and natural-language querying. Both remain conceptual — no work has started on either.
 

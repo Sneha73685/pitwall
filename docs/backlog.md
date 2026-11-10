@@ -48,12 +48,6 @@ Items are removed once fixed, not marked done — this list should always reflec
 
 ## Docker / deployment
 
-- **Backend and pipeline Dockerfiles use `python:3.12-slim`, while `.python-version` (both
-  workspaces) and CI pin `3.10`.** Found during the pre-M6 engineering audit (2026-08-01). Both
-  satisfy `requires-python = ">=3.10"` and every gate passes on both, so this isn't a correctness
-  bug, just an untested-combination inconsistency — Docker is the one environment never exercised
-  against the same Python minor version as local dev/CI. Worth aligning to `python:3.10-slim` before
-  v1.0 so all three environments run the identical interpreter version.
 - **No non-root `USER` in any of the three Dockerfiles.** Found during the pre-M6 engineering audit
   (2026-08-01). All three are explicitly labeled development images (source bind-mounted from the
   host for hot-reload), and adding a non-root user to a bind-mount-based dev image risks host/
