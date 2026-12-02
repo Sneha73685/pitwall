@@ -3,7 +3,7 @@
  * standardized, functional motorsport convention used by FastF1 itself and
  * every public F1 tool, not team-specific broadcast branding. This is a
  * different category from teamColor.ts's procedural hashing, which exists
- * specifically because real team liveries ARE trademarked (CLAUDE.md);
+ * specifically because real team liveries ARE trademarked (CONTRIBUTING.md);
  * tyre-compound color-coding carries no such restriction, so hardcoding
  * these five values is not the same mistake teamColor.ts avoids.
  *

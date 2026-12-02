@@ -1,6 +1,6 @@
 """Tests for M12 Phase 3's multi-event/season ingestion planning and
 controlled execution (pitwall_pipeline.ingest_plan). Entirely mocked -- no
-network, no real FastF1Provider/ingest_event call (CLAUDE.md's testing
+network, no real FastF1Provider/ingest_event call (CONTRIBUTING.md's testing
 rules) -- proving the plan-building and execution logic itself, without
 re-testing FastF1Provider.discover_season()/ingest_event(), which have
 their own test files.

@@ -1,6 +1,6 @@
 """Hand-built, FastF1-shaped test data.
 
-CLAUDE.md requires tests to run against recorded fixtures without touching FastF1 or the
+CONTRIBUTING.md requires tests to run against recorded fixtures without touching FastF1 or the
 network. These builders reproduce the exact column names/shapes FastF1's Session.results,
 Session.laps, and Lap.get_telemetry() return (see normalize.py's docstrings for the
 source-of-truth column list for each) so normalize.py and FastF1Provider can be exercised

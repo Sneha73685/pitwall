@@ -1,6 +1,6 @@
 """Tests for M12 Phase 2's event-level discovery/ingestion orchestration
 (pitwall_pipeline.ingest_event). Entirely mocked -- no network, no real
-FastF1Provider/ingest_session call (CLAUDE.md's testing rules) -- proving
+FastF1Provider/ingest_session call (CONTRIBUTING.md's testing rules) -- proving
 the orchestration logic itself (discovery -> per-session loop -> structured
 result) without re-testing FastF1Provider/ingest_session, which have their
 own test files.

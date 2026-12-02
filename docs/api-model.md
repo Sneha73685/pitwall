@@ -1,6 +1,6 @@
 # PitWall — Backend API Schema (M2)
 
-Design note for M2 (backend API), per `CLAUDE.md`'s "design before code" rule. Companion to
+Design note for M2 (backend API), per `CONTRIBUTING.md`'s "design before code" rule. Companion to
 `docs/data-model.md` (the pipeline's internal schema) — this document defines the *other* side of
 the anti-corruption boundary (ADR-0009): the schema `TelemetryRepository` returns and the API
 exposes. Nothing here is shared code with the pipeline; the backend workspace has no dependency on

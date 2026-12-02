@@ -4,6 +4,8 @@ PitWall is an open-source, fan-made Formula 1 race engineering platform. It is n
 
 This file is persistent guidance for any agent (or human) working on this codebase. Read `docs/prd.md` for full vision/roadmap and `docs/adr/` for why specific decisions were made before changing anything they cover.
 
+This file was named `CLAUDE.md` until it was renamed in August 2026. Older milestone design reviews, implementation plans and release summaries still cite `CLAUDE.md` by that name; those citations refer to this file.
+
 ## Architecture principles
 
 - **Modular monolith, not microservices** (ADR-0001). Don't introduce a new deployable service without an ADR justifying it.

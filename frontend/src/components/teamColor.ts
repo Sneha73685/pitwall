@@ -1,6 +1,6 @@
 /**
  * Deterministic, procedural per-team color -- not real F1 livery colors
- * (CLAUDE.md forbids official logos/liveries/broadcast graphics in this
+ * (CONTRIBUTING.md forbids official logos/liveries/broadcast graphics in this
  * repo). Same team_name always hashes to the same hue, so accents stay
  * consistent across cards without hardcoding any brand's actual colors.
  */

@@ -16,7 +16,7 @@
  * `components/`, matching `teamColor.ts`/`sessionTypeLabels.ts`/
  * `urlSearchParams.ts`'s own precedent exactly.
  *
- * Not real F1 livery colors (CLAUDE.md) -- same non-branding reasoning
+ * Not real F1 livery colors (CONTRIBUTING.md) -- same non-branding reasoning
  * `teamColor.ts` already documents; color is never a function of lap time
  * or position, only of driver identity.
  */

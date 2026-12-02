@@ -1,7 +1,7 @@
 /**
  * Typed API client -- the ONLY place in the frontend allowed to call
  * `fetch`. Components must go through here, never call fetch directly
- * (see CLAUDE.md). Every function returns PitWall's own typed shape;
+ * (see CONTRIBUTING.md). Every function returns PitWall's own typed shape;
  * this file has no knowledge of FastF1, OpenF1, or Parquet (ADR-0009).
  * Types mirror the backend's response models -- see docs/api-model.md.
  */

@@ -1,5 +1,5 @@
 """Tests mock FastF1 entirely -- no test in this suite touches the
-network or F1's live-timing archive (see CLAUDE.md testing rules)."""
+network or F1's live-timing archive (see CONTRIBUTING.md testing rules)."""
 
 from pathlib import Path
 from unittest.mock import MagicMock, patch

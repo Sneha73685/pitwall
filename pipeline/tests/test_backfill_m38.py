@@ -1,7 +1,7 @@
 """Tests for M38's targeted historical backfill tool
 (pitwall_pipeline.backfill_m38). Entirely local -- no network, no real
 FastF1Provider.load_session() call (mocked throughout), no writes outside
-tmp_path fixtures (CLAUDE.md's testing rules): no test may write to the
+tmp_path fixtures (CONTRIBUTING.md's testing rules): no test may write to the
 real historical processed-data directory.
 """
 
