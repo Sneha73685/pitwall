@@ -710,7 +710,7 @@ def test_file_caches_start_empty_and_populate_lazily(session_cache_dir: Path) ->
 
     assert repo._drivers_cache == {}  # noqa: SLF001
     assert repo._laps_cache == {}  # noqa: SLF001
-    assert repo._telemetry_cache == {}  # noqa: SLF001
+    assert repo._session_telemetry == {}  # noqa: SLF001
     assert repo._track_points_cache == {}  # noqa: SLF001
 
     repo.list_drivers(SESSION_ID)
@@ -718,7 +718,7 @@ def test_file_caches_start_empty_and_populate_lazily(session_cache_dir: Path) ->
     assert SESSION_ID in repo._drivers_cache  # noqa: SLF001
     # Only the file this call actually needed was read/cached.
     assert repo._laps_cache == {}  # noqa: SLF001
-    assert repo._telemetry_cache == {}  # noqa: SLF001
+    assert repo._session_telemetry == {}  # noqa: SLF001
     assert repo._track_points_cache == {}  # noqa: SLF001
 
 
@@ -1024,16 +1024,16 @@ def test_telemetry_index_starts_empty_and_is_not_built_until_get_telemetry_is_ca
 ) -> None:
     repo = ParquetRepository(session_cache_dir)
 
-    assert repo._telemetry_index_cache == {}  # noqa: SLF001
+    assert repo._session_telemetry == {}  # noqa: SLF001
 
     repo.list_drivers(SESSION_ID)
     repo.list_laps(SESSION_ID)
 
-    assert repo._telemetry_index_cache == {}  # noqa: SLF001
+    assert repo._session_telemetry == {}  # noqa: SLF001
 
     repo.get_telemetry(SESSION_ID, "VER", 1)
 
-    assert SESSION_ID in repo._telemetry_index_cache  # noqa: SLF001
+    assert SESSION_ID in repo._session_telemetry  # noqa: SLF001
 
 
 def test_telemetry_index_is_built_at_most_once_per_session_across_different_lookups(
@@ -1171,7 +1171,7 @@ def test_telemetry_index_empty_telemetry_file_returns_empty_list_without_raising
     assert repo.get_telemetry("2023_bahrain_grand_prix_race", "VER", 1) == []
     # groupby(...).indices on a zero-row frame must not raise, and the
     # (empty) index is still cached -- not rebuilt on a second call.
-    assert "2023_bahrain_grand_prix_race" in repo._telemetry_index_cache  # noqa: SLF001
+    assert "2023_bahrain_grand_prix_race" in repo._session_telemetry  # noqa: SLF001
 
 
 def test_telemetry_index_two_sessions_never_share_an_index(tmp_path: Path) -> None:
@@ -1217,7 +1217,7 @@ def test_telemetry_index_two_sessions_never_share_an_index(tmp_path: Path) -> No
 
     assert len(samples_a) == 2
     assert len(samples_b) == 2
-    assert set(repo._telemetry_index_cache.keys()) == {  # noqa: SLF001
+    assert set(repo._session_telemetry.keys()) == {  # noqa: SLF001
         "2023_bahrain_grand_prix_race",
         "2023_saudi_arabian_grand_prix_race",
     }
@@ -1226,9 +1226,12 @@ def test_telemetry_index_two_sessions_never_share_an_index(tmp_path: Path) -> No
     assert repo.get_telemetry("2023_bahrain_grand_prix_race", "VER", 999) == []
 
 
-def test_telemetry_index_fresh_repository_instance_gets_its_own_empty_index(
+def test_telemetry_index_fresh_repository_instance_reuses_the_shared_index(
     tmp_path: Path,
 ) -> None:
+    """Changed with the shared telemetry cache: a new request starts with
+    nothing of its own, but reuses the telemetry (and its index) an earlier
+    request already loaded, instead of rebuilding it."""
     session_dir = write_minimal_session(
         tmp_path,
         session_id="2023_bahrain_grand_prix_race",
@@ -1245,19 +1248,27 @@ def test_telemetry_index_fresh_repository_instance_gets_its_own_empty_index(
 
     repo_a = ParquetRepository(tmp_path)
     repo_a.get_telemetry("2023_bahrain_grand_prix_race", "VER", 1)
-    assert "2023_bahrain_grand_prix_race" in repo_a._telemetry_index_cache  # noqa: SLF001
+    assert "2023_bahrain_grand_prix_race" in repo_a._session_telemetry  # noqa: SLF001
 
     repo_b = ParquetRepository(tmp_path)
-    assert repo_b._telemetry_index_cache == {}  # noqa: SLF001
+    assert repo_b._session_telemetry == {}  # noqa: SLF001
 
     with patch.object(
         parquet_repository,
         "_group_telemetry_by_driver_lap",
         wraps=parquet_repository._group_telemetry_by_driver_lap,
     ) as groupby_spy:
-        repo_b.get_telemetry("2023_bahrain_grand_prix_race", "VER", 1)
+        samples = repo_b.get_telemetry("2023_bahrain_grand_prix_race", "VER", 1)
 
-        assert groupby_spy.call_count == 1
+        assert groupby_spy.call_count == 0
+
+    assert len(samples) == 2
+    assert (
+        repo_b._session_telemetry["2023_bahrain_grand_prix_race"]
+        is (  # noqa: SLF001
+            repo_a._session_telemetry["2023_bahrain_grand_prix_race"]  # noqa: SLF001
+        )
+    )
 
 
 def test_telemetry_index_lookup_does_not_mutate_the_cached_flat_dataframe(
@@ -1279,7 +1290,7 @@ def test_telemetry_index_lookup_does_not_mutate_the_cached_flat_dataframe(
     repo = ParquetRepository(tmp_path)
 
     repo.get_telemetry("2023_bahrain_grand_prix_race", "VER", 1)
-    cached_frame = repo._telemetry_cache["2023_bahrain_grand_prix_race"]  # noqa: SLF001
+    cached_frame = repo._session_telemetry["2023_bahrain_grand_prix_race"].frame  # noqa: SLF001
     snapshot = cached_frame.copy(deep=True)
 
     # Multiple further lookups, including combinations that overlap and
@@ -1290,7 +1301,7 @@ def test_telemetry_index_lookup_does_not_mutate_the_cached_flat_dataframe(
     repo.get_telemetry("2023_bahrain_grand_prix_race", "GHOST", 1)
 
     # Same object identity (never reassigned) and unchanged contents.
-    assert repo._telemetry_cache["2023_bahrain_grand_prix_race"] is cached_frame  # noqa: SLF001
+    assert repo._session_telemetry["2023_bahrain_grand_prix_race"].frame is cached_frame  # noqa: SLF001
     pd.testing.assert_frame_equal(cached_frame, snapshot)
 
 

@@ -36,7 +36,8 @@ from app.models.session_analytics import (
 )
 from app.repositories import TelemetryRepository
 from app.services.session_analytics.aggregation import DriverSummary as DriverSummaryResult
-from app.services.session_analytics.aggregation import summarize_driver
+from app.services.session_analytics.aggregation import summarize_driver_from_stats
+from app.services.session_analytics.driving_style import LapTelemetryStats, lap_telemetry_stats
 
 router = APIRouter(prefix="/sessions", tags=["session-analytics"])
 
@@ -55,11 +56,16 @@ def _fetch_driver_summary(
     repository: TelemetryRepository, session_id: str, driver_id: str
 ) -> DriverSummaryResult:
     laps = repository.list_laps(session_id, driver_id=driver_id)
-    telemetry_by_lap = {
-        lap.lap_number: repository.get_telemetry(session_id, driver_id, lap.lap_number)
-        for lap in laps
-    }
-    return summarize_driver(driver_id, laps, telemetry_by_lap)
+    # Per-lap counts straight from the telemetry columns: no TelemetrySample
+    # per row (a full race is ~1.1M of them). Laps with no telemetry are
+    # left out, which summarize_driver_from_stats treats exactly as an
+    # empty sample list.
+    stats_by_lap: dict[int, LapTelemetryStats] = {}
+    for lap in laps:
+        columns = repository.get_lap_telemetry_columns(session_id, driver_id, lap.lap_number)
+        if columns is not None:
+            stats_by_lap[lap.lap_number] = lap_telemetry_stats(columns)
+    return summarize_driver_from_stats(driver_id, laps, stats_by_lap)
 
 
 def _to_driver_summary_model(summary: DriverSummaryResult) -> DriverSummary:

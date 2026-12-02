@@ -7,8 +7,30 @@ reference Parquet, pandas, or a file path.
 """
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+import numpy as np
+import numpy.typing as npt
 
 from app.models import Driver, Lap, Session, TelemetrySample, TrackPoint
+
+
+@dataclass(frozen=True)
+class LapTelemetryColumns:
+    """One driver's one lap's telemetry as parallel numeric arrays: exactly
+    the rows `get_telemetry` returns, in the same order, but without a
+    `TelemetrySample` model per row. For bulk numeric work (session
+    analytics) over thousands of laps, where building ~1M models per
+    request cost seconds. Only the channels that work needs are included.
+    """
+
+    distance_m: npt.NDArray[np.float64]
+    time_seconds: npt.NDArray[np.float64]
+    throttle_pct: npt.NDArray[np.float64]
+    brake_active: npt.NDArray[np.bool_]
+
+    def __len__(self) -> int:
+        return len(self.distance_m)
 
 
 class TelemetryRepository(ABC):
@@ -39,6 +61,15 @@ class TelemetryRepository(ABC):
         self, session_id: str, driver_id: str, lap_number: int
     ) -> list[TelemetrySample]:
         """Return one driver's one lap's telemetry samples, ordered by distance."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def get_lap_telemetry_columns(
+        self, session_id: str, driver_id: str, lap_number: int
+    ) -> LapTelemetryColumns | None:
+        """The same rows as `get_telemetry`, in the same order, as numeric
+        columns (see `LapTelemetryColumns`). `None` where `get_telemetry`
+        would return `[]` (unknown session, or no samples for that lap)."""
         raise NotImplementedError
 
     @abstractmethod

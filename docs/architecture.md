@@ -118,36 +118,80 @@ This rule exists specifically so that changing a data provider or a storage engi
 
 **`TelemetryProvider`** (pipeline layer, ADR-0005): an interface shaped around PitWall's normalized internal schema, not around FastF1's API. `FastF1Provider` is the sole V1 implementation. Future sources (OpenF1 for live data, file imports, simulator telemetry) become new implementations of this interface rather than changes to ingestion logic. M12 adds `discover_event()`/`discover_season()` to this same provider (Tier A: schedule-only, no `.load()`) — discovery is a capability of the existing provider, not a new interface.
 
-**`TelemetryRepository`** (backend layer, ADR-0006): an interface defined by the API's actual read patterns (fetch a session/driver/lap's telemetry, list sessions), injected into route handlers via FastAPI's `Depends()`. `ParquetRepository` remains its sole implementation. M10 (ADR-0011) resolved the Postgres migration this ADR anticipated differently than originally predicted here: relational race-strategy data is served through a second, separate interface instead of extending this one (below) — `TelemetryRepository` itself was never touched.
+**`TelemetryRepository`** (backend layer, ADR-0006): an interface defined by the API's actual read patterns (fetch a session/driver/lap's telemetry, list sessions), injected into route handlers via FastAPI's `Depends()`. `ParquetRepository` remains its sole implementation. M10 (ADR-0011) resolved the Postgres migration this ADR anticipated differently than originally predicted here: relational race-strategy data is served through a second, separate interface instead of extending this one (below) — M10 left `TelemetryRepository` untouched. Its one later addition is `get_lap_telemetry_columns()` (below), forced by a real consumer, as ADR-0006 intends.
 
-**`ParquetRepository`'s in-process caching/indexing lineage (M17→M18→M19, performance only — no
-interface or schema change at any stage):** three layers, each built on the previous, all lazy,
-per-`ParquetRepository`-**instance**, and **request-scoped** — `app/dependencies.py`'s
-`get_telemetry_repository()` constructs a fresh instance per request (no `@lru_cache`, no
-singleton), and every route is a plain `def` (its own threadpool worker), so no instance, and
-therefore none of these caches, is ever shared across requests or threads. None of the three
-writes anything to Parquet, Postgres, or any other persistent store — every cache described here
-is plain in-memory Python state that exists only for the lifetime of the `ParquetRepository`
-object that holds it, and is gone once that request finishes (see `docs/data-model.md`'s M13–M19
-section for the explicit no-schema-change statement this implies).
-- **M17 — session discovery index** (`_index()`): memoizes the `session_id -> (session_dir,
-  Session)` scan that previously re-globbed and re-read every session's `session.parquet` on every
-  lookup, built once per instance on first use.
-- **M18 — per-session file caches** (`_cached_read()`): reads each of a session's own
-  `drivers.parquet`/`laps.parquet`/`telemetry.parquet`/`track.parquet` at most once per session,
-  per instance, cached unfiltered — filtering/sorting still happens per call, on the cached frame,
-  never written back into the cache.
-- **M19 — telemetry driver/lap positional index** (`_telemetry_positions()`/
-  `_group_telemetry_by_driver_lap()`): on top of M18's cached, unfiltered telemetry frame, a
-  `(driver_id, lap_number) -> row positions` index built via one `groupby(...).indices` pass at
-  most once per session, per instance — replacing a fresh full-frame boolean-mask scan on every
-  `get_telemetry()` call with a positional `.iloc[...]` lookup. Stores row *positions*, not row
-  *data*, so it coexists with, rather than replaces, M18's flat cache.
+**`ParquetRepository`'s caching and indexing (performance only — no API or schema change at any
+stage).** None of it writes anything to Parquet, PostgreSQL or any other persistent store; it is all
+in-memory Python state. `app/dependencies.py`'s `get_telemetry_repository()` still constructs a
+fresh `ParquetRepository` per request, and every route is a plain `def` (its own threadpool worker).
+What that instance holds falls into two scopes.
 
-Together these took a real full-grid `session_analytics` request from ~37.7s (pre-M17) to the low
-single digits of seconds, with a byte-identical response body at every stage — see
-`docs/m17-design-review.md`, `docs/m18-design-review.md`, and `docs/m19-design-review.md` for the
-full measurements and correctness arguments.
+*Request-scoped* (per instance, gone when the request finishes):
+- **Small per-session files** (M18, `_cached_read()`): `drivers.parquet`, `laps.parquet` and
+  `track.parquet` are each read at most once per session, per instance, cached unfiltered;
+  filtering and sorting happen per call on a copy.
+- **The snapshots this request is using**: the session index it first resolved
+  (`_session_index`) and each session's telemetry entry it first fetched (`_session_telemetry`).
+  One request therefore sees one consistent version of each, even if the files change mid-request.
+
+*Process-wide*, shared by every request and thread (ADR-0013):
+- **Session index** (`_SharedSessionIndex`, one per processed-data directory). The M17
+  `session_id -> (session_dir, Session)` lookup, built by reading every `session.parquet` plus each
+  `telemetry.parquet`'s footer row count (for `Session.has_telemetry`). It is now built once per
+  process rather than once per request (~340 ms for 704 sessions). Each request's first `_index()`
+  call re-checks a fingerprint of the processed directory: the same `*/*/*/session.parquet` glob,
+  and the file stamp of every `session.parquet` and `telemetry.parquet`. No file contents are read
+  (~6 ms for 704 sessions). On any difference it rebuilds, under a lock, so concurrent requests
+  share one rebuild. The index is a read-only mapping of frozen `Session` models, replaced wholesale,
+  never edited.
+- **Telemetry cache** (`_TelemetryCache`, one per process). Each entry is one session's
+  `telemetry.parquet`, read with the same `pd.read_parquet` conversion as before (so values, dtypes
+  and missing values are unchanged), limited to `driver_id`, `lap_number` and the 11 channels a
+  `TelemetrySample` carries (`session_id` is not kept). Alongside it are the M19
+  `(driver_id, lap_number) -> row positions` index (`_group_telemetry_by_driver_lap()`, now built
+  once per load) and the four numeric arrays session analytics slices. Requests only take copies
+  (`iloc`, fancy indexing); the shared index and analytics arrays are marked read-only.
+  - **Bounded, least recently used first:** entries are evicted until the retained total is
+    within `TELEMETRY_CACHE_MAX_BYTES` (512 MiB). A session larger than the whole budget is served
+    but not kept.
+  - **The budget limits retained entries, not process memory.** On top of it the process also
+    holds entries already evicted but still used by in-flight requests, up to two files being
+    decoded (each briefly about twice its final size), per-request copies and responses, and memory
+    the allocators keep after freeing it. There is no hard RSS limit; a cold burst of requests for
+    six different race sessions measured ~1.2 GB RSS (2026-12-02).
+  - **Shared in-flight loads:** a load is keyed by (file, the file stamp the request observed,
+    cache generation). Concurrent requests with the same key share one load and receive its result,
+    or the same exception, rather than retrying individually.
+  - **At most two decodes at once:** every physical read, including retries, holds one of two
+    slots, so a burst for different sessions can't multiply the transient decode memory.
+  - **Rewritten during a load:** the file's stamp is re-checked after reading; if it changed, the
+    new version is read again (up to three attempts). The last attempt's data is served even if
+    the file changed yet again, but never cached.
+  - **Insertion and invalidation:** a loaded entry is inserted only if, under the cache lock, the
+    file still has the stamp that was read and the cache generation is unchanged.
+    `invalidate_telemetry_cache()` advances the generation and drops every entry: loads already
+    running finish for the requests waiting on them but are not inserted, and later requests load
+    afresh. A file found missing has its entry dropped.
+
+**File stamps** (`_file_stamp()`, used by both caches) are (inode, modification time, change time,
+size), in nanoseconds where applicable. Size and modification time catch ingestion's in-place
+rewrites. Inode catches a file or directory swapped in by rename (the M38 backfill), even if
+modification time and size were copied. Change time catches a same-size rewrite whose modification
+time was put back (`cp -p`, `touch -r`), since tools can't set it. Neither cache needs a signal from
+ingestion: the next request sees the change. `invalidate_session_indexes()` and
+`invalidate_telemetry_cache()` exist for explicit in-process refreshes and tests; a separate
+ingestion process can't call them and doesn't need to.
+
+**Session analytics** reads per-lap numeric columns through `TelemetryRepository.get_lap_telemetry_columns()`
+(the same rows, in the same order, as `get_telemetry()`) and reduces each lap to counts. It no
+longer builds a `TelemetrySample` per telemetry row (~1.1 million for one race).
+
+History: the M17→M18→M19 layers were originally all per-instance and request-scoped. They took a
+real full-grid `session_analytics` request from ~37.7s (pre-M17) to the low single digits of
+seconds, with a byte-identical response body at every stage — see `docs/m17-design-review.md`,
+`docs/m18-design-review.md`, and `docs/m19-design-review.md`. ADR-0013 made the session index and
+telemetry process-wide and records the measurements, correctness evidence and trade-offs of that
+change.
 
 **`RaceContextRepository`** (backend layer, ADR-0011, M10): a second, independent interface for the genuinely relational data Parquet can't serve well — stints and pit stops. `PostgresRaceContextRepository` is its sole implementation, backed by PostgreSQL. Deliberately not merged into `TelemetryRepository`: the two interfaces have unrelated read patterns and back onto unrelated storage engines — see ADR-0011 for the full rationale.
 
@@ -186,7 +230,7 @@ than restated from scratch; a second `TelemetryRepository` implementation still 
 pitwall/
 ├── README.md                  # vision, status, quickstart, disclaimer
 ├── LICENSE
-├── CLAUDE.md                  # coding standards, conventions, process
+├── CONTRIBUTING.md            # coding standards, conventions, process
 ├── docs/
 │   ├── prd.md
 │   ├── architecture.md        # this document
@@ -201,7 +245,7 @@ pitwall/
 │   │   ├── normalize.py
 │   │   ├── track.py             # TrackPoint derivation
 │   │   ├── cache_writer.py
-│   │   ├── postgres_writer.py   # stints/pit_stops upsert (M10)
+│   │   ├── postgres_writer.py   # stints/pit_stops writes (M10; semantics in data-model.md)
 │   │   ├── ingest.py            # CLI entrypoint (single session)
 │   │   ├── ingest_event.py      # event-level ingestion (M12)
 │   │   ├── ingest_plan.py       # multi-event/season DISCOVER→PLAN→EXECUTE (M12)

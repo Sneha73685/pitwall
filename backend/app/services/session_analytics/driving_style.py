@@ -2,7 +2,12 @@
 full-throttle percentage and brake-event (rising-edge) counting.
 """
 
+from dataclasses import dataclass
+
+import numpy as np
+
 from app.models.telemetry import TelemetrySample
+from app.repositories.base import LapTelemetryColumns
 
 FULL_THROTTLE_THRESHOLD_PCT = 99.0
 """`throttle_pct >= 99`, not `== 100`: absorbs sensor noise near full
@@ -77,3 +82,64 @@ def brake_event_count(samples: list[TelemetrySample]) -> int:
             count += 1
         was_braking = sample.brake_active
     return count
+
+
+@dataclass(frozen=True)
+class LapTelemetryStats:
+    """Everything the session analytics need from one lap's telemetry:
+    the raw counts behind `full_throttle_pct`/`pooled_full_throttle_pct`
+    and the lap's `brake_event_count`. Built either from `TelemetrySample`
+    lists (`lap_telemetry_stats_from_samples`, the reference definitions
+    above) or, for the full-session endpoint, straight from numeric columns
+    (`lap_telemetry_stats`), which must give identical numbers."""
+
+    sample_count: int
+    full_throttle_sample_count: int
+    brake_event_count: int
+
+    @property
+    def full_throttle_pct(self) -> float | None:
+        """Same arithmetic as `full_throttle_pct(samples)`."""
+        if self.sample_count == 0:
+            return None
+        return self.full_throttle_sample_count / self.sample_count * 100.0
+
+
+def lap_telemetry_stats_from_samples(samples: list[TelemetrySample]) -> LapTelemetryStats:
+    full_throttle, total = _full_throttle_sample_counts(samples)
+    return LapTelemetryStats(
+        sample_count=total,
+        full_throttle_sample_count=full_throttle,
+        brake_event_count=brake_event_count(samples),
+    )
+
+
+def lap_telemetry_stats(columns: LapTelemetryColumns) -> LapTelemetryStats:
+    """`lap_telemetry_stats_from_samples` computed on arrays, for the rows
+    and row order `get_telemetry` would return (which `columns` carries).
+
+    Brake events: `brake_event_count` re-sorts by `time_seconds` with
+    Python's stable sort, so ties keep their distance order; a stable numpy
+    argsort matches that exactly. Python's sort has no defined order for
+    NaN keys, so a lap with any NaN time uses the very same `sorted()` call
+    instead of approximating it."""
+    throttle = columns.throttle_pct
+    brake = columns.brake_active
+    time_seconds = columns.time_seconds
+    if np.isnan(time_seconds).any():
+        order = sorted(range(len(time_seconds)), key=lambda i: float(time_seconds[i]))
+        chronological = brake[np.asarray(order, dtype=np.intp)]
+    else:
+        chronological = brake[np.argsort(time_seconds, kind="stable")]
+    # Rising edges, starting from "not braking" (as in brake_event_count).
+    if len(chronological) == 0:
+        brake_events = 0
+    else:
+        brake_events = int(chronological[0]) + int(
+            np.count_nonzero(chronological[1:] & ~chronological[:-1])
+        )
+    return LapTelemetryStats(
+        sample_count=len(columns),
+        full_throttle_sample_count=int(np.count_nonzero(throttle >= FULL_THROTTLE_THRESHOLD_PCT)),
+        brake_event_count=brake_events,
+    )

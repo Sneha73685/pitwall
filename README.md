@@ -487,7 +487,7 @@ PITWALL_REAL_DATA_VALIDATION=1 uv run pytest tests/test_lap_comparison_real_data
 | [`docs/prd.md`](docs/prd.md) | Product vision, original scope, and the full milestone history |
 | [`docs/success-metrics.md`](docs/success-metrics.md) | What "done" meant for each planned version |
 | [`docs/backlog.md`](docs/backlog.md) | Known issues and technical debt not tied to any milestone |
-| [`docs/adr/`](docs/adr/) | The 11 Architecture Decision Records — why, not just what |
+| [`docs/adr/`](docs/adr/) | The 13 Architecture Decision Records — why, not just what |
 | [`docs/m47-design-review.md`](docs/m47-design-review.md) | The portfolio-finalization decision and its evidence |
 | Milestone design reviews (`docs/m{N}-design-review.md`) | The detailed, per-milestone historical implementation record |
 | [`CHANGELOG.md`](CHANGELOG.md) | Notable changes, grouped by milestone |
@@ -519,8 +519,7 @@ picking any of it up again should start from fresh evidence, not from this list 
   "the data exists and would be cheap to add" is deliberately not treated as sufficient reason to
   build something on its own.
 - **Minor technical debt**, tracked in [`docs/backlog.md`](docs/backlog.md): a CI workflow
-  `permissions:` block, a couple of frontend test files missing empty-state coverage, the
-  measured-but-unaddressed per-call cost of one telemetry repository method.
+  `permissions:` block and a couple of frontend test files missing empty-state coverage.
 - **Longer-term roadmap** (V4/V5 in the original plan): deterministic engineering-insight generation
   and natural-language querying. Both remain conceptual — no work has started on either.
 
@@ -555,6 +554,7 @@ decision.
 | [0010](docs/adr/0010-react-router-over-tanstack-router.md) | react-router-dom over TanStack Router |
 | [0011](docs/adr/0011-hybrid-storage-architecture.md) | Hybrid Parquet + PostgreSQL storage for race-strategy data |
 | [0012](docs/adr/0012-lap-comparison-progress-alignment.md) | Timing-line anchored progress alignment for lap comparison (supersedes M6's raw-distance grid) |
+| [0013](docs/adr/0013-process-wide-session-index-and-telemetry-cache.md) | Process-wide session index and bounded telemetry cache (supersedes M17–M19's request-scoped caches) |
 
 ## Disclaimer
 

@@ -2,9 +2,9 @@
 
 Code-level improvements identified during documentation/release audits but deliberately **not**
 implemented at the time they were found — either because they're out of scope for the current
-milestone, or because the audit that found them was documentation-only. Per `CLAUDE.md`'s scope
-discipline: check `docs/success-metrics.md` and `docs/prd.md` §5 before pulling any of these into a
-milestone; don't fold them into an unrelated PR just because they were "already noticed."
+milestone, or because the audit that found them was documentation-only. Per `CONTRIBUTING.md`'s
+scope discipline: check `docs/success-metrics.md` and `docs/prd.md` §5 before pulling any of these
+into a milestone; don't fold them into an unrelated PR just because they were "already noticed."
 
 Items are removed once fixed, not marked done — this list should always reflect open debt only.
 
@@ -27,24 +27,6 @@ Items are removed once fixed, not marked done — this list should always reflec
   already cover the equivalent empty-result case; these two pages are the odd ones out. Not written
   during the audit itself (audits don't add feature tests), but a natural pickup for whoever next
   touches either file.
-
-## Backend / performance
-
-- **`ParquetRepository.get_telemetry`'s per-call `to_dict("records")` + Pydantic (`TelemetrySample`)
-  construction is now the dominant remaining cost on the full-grid `session_analytics` path.**
-  Found during the M20 documentation-reconciliation audit (2026-08-19), confirmed with a fresh
-  read-only benchmark against the real 2023 Bahrain GP race (20 drivers, 800,120 telemetry rows):
-  a full-grid `/sessions/{id}/analytics/drivers` request (1,056 `get_telemetry` calls) took ~3.0s
-  total, ~2.07ms/call once the M19 positional-index build itself is excluded — down from the
-  pre-M17 baseline of 37.7s, but `session_analytics` remains the slowest page in the app by a wide
-  margin over every other endpoint measured in the same audit (all sub-second). M17 (session
-  index), M18 (per-session file caches), and M19 (telemetry driver/lap positional index) already
-  eliminated the repeated-file-read and repeated-full-frame-filter costs that used to dominate this
-  path — what's left is per-matched-row `.to_dict("records")` and Pydantic model construction,
-  which none of those three milestones targeted (M19's own design review, §9/§11, explicitly
-  scoped this out). Worth a vectorized-construction pass (e.g. building `TelemetrySample`s from
-  columnar arrays instead of per-row dicts) if/when this page's load time becomes a priority again
-  — not before, and not part of any milestone that found it.
 
 ## Docker / deployment
 

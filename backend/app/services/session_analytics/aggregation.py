@@ -9,6 +9,7 @@ mirror these fields field-for-field, not the other way around.
 """
 
 import statistics
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from app.models.telemetry import Lap, TelemetrySample
@@ -20,9 +21,8 @@ from app.services.session_analytics.consistency import (
 )
 from app.services.session_analytics.consistency import detect_outliers
 from app.services.session_analytics.driving_style import (
-    brake_event_count,
-    full_throttle_pct,
-    pooled_full_throttle_pct,
+    LapTelemetryStats,
+    lap_telemetry_stats_from_samples,
 )
 from app.services.session_analytics.filtering import (
     ExclusionReason,
@@ -113,7 +113,7 @@ def _lap_time_ms(lap: Lap) -> float | None:
 
 def _lap_metrics(
     lap: Lap,
-    samples: list[TelemetrySample],
+    stats: LapTelemetryStats | None,
     *,
     is_outlier: bool,
     theoretical_best_ms: float | None,
@@ -139,9 +139,20 @@ def _lap_metrics(
         is_outlier=is_outlier,
         delta_to_theoretical_best_ms=delta_to_theoretical_best,
         delta_to_own_median_ms=delta_to_own_median,
-        full_throttle_pct=full_throttle_pct(samples) if samples else None,
-        brake_event_count=brake_event_count(samples) if samples else 0,
+        # A lap with no samples: None / 0, as before (stats.full_throttle_pct
+        # is None and brake_event_count 0 when sample_count is 0).
+        full_throttle_pct=stats.full_throttle_pct if stats is not None else None,
+        brake_event_count=stats.brake_event_count if stats is not None else 0,
     )
+
+
+def _pooled_full_throttle_pct(stats: list[LapTelemetryStats]) -> float | None:
+    """`pooled_full_throttle_pct`'s arithmetic over per-lap counts."""
+    total_full_throttle = sum(lap.full_throttle_sample_count for lap in stats)
+    total_samples = sum(lap.sample_count for lap in stats)
+    if total_samples == 0:
+        return None
+    return total_full_throttle / total_samples * 100.0
 
 
 def summarize_driver(
@@ -149,11 +160,29 @@ def summarize_driver(
     laps: list[Lap],
     telemetry_by_lap: dict[int, list[TelemetrySample]],
 ) -> DriverSummary:
+    """`summarize_driver_from_stats` for callers holding `TelemetrySample`
+    lists: each lap's samples are reduced with the reference driving-style
+    functions (`lap_telemetry_stats_from_samples`) first."""
+    return summarize_driver_from_stats(
+        driver_id,
+        laps,
+        {
+            lap_number: lap_telemetry_stats_from_samples(samples)
+            for lap_number, samples in telemetry_by_lap.items()
+        },
+    )
+
+
+def summarize_driver_from_stats(
+    driver_id: str,
+    laps: list[Lap],
+    stats_by_lap: Mapping[int, LapTelemetryStats],
+) -> DriverSummary:
     """Build one driver's `DriverSummary` (with its nested per-lap metrics)
-    from that driver's raw laps and per-lap telemetry, keyed by
-    `lap_number`. `telemetry_by_lap` may omit laps with no telemetry --
-    those laps still appear in the per-lap list, with `full_throttle_pct`
-    `None` and `brake_event_count` `0`.
+    from that driver's raw laps and per-lap telemetry statistics, keyed by
+    `lap_number`. `stats_by_lap` may omit laps with no telemetry -- those
+    laps still appear in the per-lap list, with `full_throttle_pct` `None`
+    and `brake_event_count` `0`.
 
     Headline pace statistics (best/median/theoretical-best/consistency/
     outliers) are computed over `filter_for_aggregate_stats(laps)`, not
@@ -185,18 +214,14 @@ def summarize_driver(
         if is_outlier
     }
 
-    driver_full_throttle_pct = pooled_full_throttle_pct(
-        [
-            telemetry_by_lap[lap.lap_number]
-            for lap in aggregate_laps
-            if lap.lap_number in telemetry_by_lap
-        ]
+    driver_full_throttle_pct = _pooled_full_throttle_pct(
+        [stats_by_lap[lap.lap_number] for lap in aggregate_laps if lap.lap_number in stats_by_lap]
     )
 
     lap_metrics = [
         _lap_metrics(
             lap,
-            telemetry_by_lap.get(lap.lap_number, []),
+            stats_by_lap.get(lap.lap_number),
             is_outlier=lap.lap_number in outlier_lap_numbers,
             theoretical_best_ms=theoretical_best_ms,
             median_lap_ms=median_lap_ms,
