@@ -1,0 +1,17 @@
+/* A sideways-scrolling area for content wider than its container (wide
+   data tables). The backgrounds draw an edge shadow on whichever side has
+   more content to scroll to: the `local` covers move with the content and
+   hide the fixed `scroll` shadows once that edge is reached. Meant to be
+   pulled in with `composes: scrollX from ...` on a surface-coloured card. */
+.scrollX {
+  overflow-x: auto;
+  background:
+    linear-gradient(to right, var(--pw-bg-surface) 30%, transparent) left / 24px 100% no-repeat
+      local,
+    linear-gradient(to left, var(--pw-bg-surface) 30%, transparent) right / 24px 100% no-repeat
+      local,
+    radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.6), transparent) left / 12px 100%
+      no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.6), transparent) right / 12px 100%
+      no-repeat scroll;
+}

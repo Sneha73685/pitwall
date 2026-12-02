@@ -43,14 +43,14 @@
 
 .sides {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--pw-space-4);
 }
 
 @media (max-width: 1024px) {
   .sides,
   .columns {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -64,6 +64,7 @@
   flex-direction: column;
   gap: var(--pw-space-1);
   flex: 1;
+  min-width: 0;
 }
 
 .fieldLabel {
@@ -72,8 +73,12 @@
   color: var(--pw-text-secondary);
 }
 
+/* Inputs and selects have an intrinsic width (e.g. an input's default
+   20-character size); fill the field instead so both fit side by side. */
 .input,
 .select {
+  width: 100%;
+  min-width: 0;
   padding: var(--pw-space-1) var(--pw-space-2);
   background: var(--pw-bg-surface-raised);
   border: 1px solid var(--pw-border-subtle);
@@ -98,7 +103,7 @@
 
 .columns {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--pw-space-4);
 }
 

@@ -10,13 +10,13 @@
 
 .sessionPickers {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--pw-space-4);
 }
 
 @media (max-width: 1024px) {
   .sessionPickers {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -38,6 +38,9 @@
 
 .sessionSlotValue {
   flex: 1;
+  /* Flex items default to min-width: auto (their unwrapped text width),
+     which stops the ellipsis below from ever applying. */
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -60,13 +63,13 @@
 
 .columns {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--pw-space-4);
 }
 
 @media (max-width: 1024px) {
   .columns {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

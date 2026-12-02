@@ -1,5 +1,30 @@
+/* Wider than a phone screen, so it scrolls sideways, with edge shadows
+   showing there is more to see; the driver column stays pinned (below). */
 .tableWrapper {
-  overflow-x: auto;
+  composes: scrollX from "../../../components/HorizontalScroll.module.css";
+}
+
+/* Keep each row identifiable while scrolling: pin the driver column. Its
+   background must be opaque, so hover/selected tints are layered over the
+   surface colour rather than replacing it. */
+.table th:first-child,
+.table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--pw-bg-surface);
+}
+
+.table th:first-child {
+  z-index: 2;
+}
+
+.row:hover td:first-child {
+  background: var(--pw-bg-surface-raised);
+}
+
+.selected td:first-child {
+  background: linear-gradient(var(--pw-accent-muted), var(--pw-accent-muted)), var(--pw-bg-surface);
 }
 
 .table {

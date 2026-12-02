@@ -1,5 +1,5 @@
 .tableWrapper {
-  overflow-x: auto;
+  composes: scrollX from "../../../components/HorizontalScroll.module.css";
 }
 
 .caption {
