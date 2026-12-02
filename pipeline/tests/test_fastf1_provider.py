@@ -1,4 +1,4 @@
-"""FastF1Provider tests -- entirely mocked, no network (see CLAUDE.md's testing rules).
+"""FastF1Provider tests -- entirely mocked, no network (see CONTRIBUTING.md's testing rules).
 
 Stands in for FastF1's own Laps/Lap wrapper types (fastf1.core.Laps/Lap) with minimal fakes
 that support just the calls FastF1Provider makes (pick_drivers, iterlaps, pick_fastest,
@@ -530,3 +530,129 @@ def test_discover_season_empty_schedule_returns_empty_list(
     discoveries = provider.discover_season(2099)
 
     assert discoveries == []
+
+
+# --- H1: session/track status forwarding for red-flag suspensions ---
+#
+# build_laps_df_with_pit_stop()'s one stop has VER entering the pit lane at
+# 1:27:30.291 (5250.291s) and leaving at 1:27:55.379.
+
+_PIT_IN_SECONDS = 5250.291
+
+
+def _status_df(*rows: tuple[float, str]) -> pd.DataFrame:
+    return pd.DataFrame(
+        [{"Time": pd.Timedelta(seconds=time), "Status": status} for time, status in rows]
+    )
+
+
+def _session_with_pit_stop(**status: Any) -> SimpleNamespace:
+    telemetry_by_key = {("VER", lap): build_telemetry_df(num_samples=2) for lap in (1, 2, 3)}
+    session = _fake_session(FakeLaps(build_laps_df_with_pit_stop(), telemetry_by_key))
+    for name, value in status.items():
+        setattr(session, name, value)
+    return session
+
+
+def _load(tmp_path: Path, patched_fastf1: Any, session: Any) -> Any:
+    patched_fastf1.get_session.return_value = session
+    return FastF1Provider(tmp_path).load_session(2023, "Italian Grand Prix", SessionType.RACE)
+
+
+def test_load_session_forwards_session_status_and_excludes_red_flag_entry(
+    tmp_path: Path, patched_fastf1: Any
+) -> None:
+    session = _session_with_pit_stop(
+        session_status=_status_df(
+            (100.0, "Started"),
+            (_PIT_IN_SECONDS - 30, "Aborted"),
+            (_PIT_IN_SECONDS + 900, "Started"),
+        ),
+        track_status=_status_df(
+            (0.0, "1"), (_PIT_IN_SECONDS - 29, "5"), (_PIT_IN_SECONDS + 800, "1")
+        ),
+    )
+
+    data = _load(tmp_path, patched_fastf1, session)
+
+    assert data.pit_stops == []
+    # Stints come from the Stint column and are untouched by red-flag handling.
+    assert {s.stint_number for s in data.stints} == {1, 2}
+
+
+def test_load_session_uses_track_status_alone_when_session_status_unavailable(
+    tmp_path: Path, patched_fastf1: Any
+) -> None:
+    session = _session_with_pit_stop(
+        track_status=_status_df(
+            (0.0, "1"), (_PIT_IN_SECONDS - 29, "5"), (_PIT_IN_SECONDS + 800, "1")
+        )
+    )
+
+    assert _load(tmp_path, patched_fastf1, session).pit_stops == []
+
+
+def test_load_session_uses_session_status_alone_when_track_status_unavailable(
+    tmp_path: Path, patched_fastf1: Any
+) -> None:
+    session = _session_with_pit_stop(
+        session_status=_status_df(
+            (_PIT_IN_SECONDS - 30, "Aborted"), (_PIT_IN_SECONDS + 900, "Started")
+        )
+    )
+
+    assert _load(tmp_path, patched_fastf1, session).pit_stops == []
+
+
+def test_load_session_keeps_stop_when_status_shows_no_red_flag(
+    tmp_path: Path, patched_fastf1: Any
+) -> None:
+    session = _session_with_pit_stop(
+        session_status=_status_df((100.0, "Started")),
+        track_status=_status_df(
+            (0.0, "1"), (_PIT_IN_SECONDS - 60, "4"), (_PIT_IN_SECONDS + 60, "1")
+        ),
+    )
+
+    pit_stops = _load(tmp_path, patched_fastf1, session).pit_stops
+
+    assert len(pit_stops) == 1
+    assert pit_stops[0].pit_lane_time_seconds == pytest.approx(25.088)
+
+
+def test_load_session_without_status_data_warns_and_keeps_previous_behavior(
+    tmp_path: Path, patched_fastf1: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    session = _session_with_pit_stop()  # no session_status/track_status at all
+
+    with caplog.at_level("WARNING", logger=fastf1_provider_module.__name__):
+        pit_stops = _load(tmp_path, patched_fastf1, session).pit_stops
+
+    assert len(pit_stops) == 1
+    assert pit_stops[0].pit_lane_time_seconds == pytest.approx(25.088)
+    assert any(
+        "red-flag suspensions cannot be identified" in record.getMessage()
+        and "2023_italian_grand_prix_race" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_load_session_treats_unloadable_status_attribute_as_unavailable(
+    tmp_path: Path, patched_fastf1: Any
+) -> None:
+    """Real FastF1 raises DataNotLoadedError (not returns None) from these
+    properties when the data couldn't be loaded -- that must mean
+    "unavailable", not abort the ingestion."""
+
+    class _UnloadedStatusSession(SimpleNamespace):
+        @property
+        def session_status(self) -> pd.DataFrame:
+            raise RuntimeError("The data you are trying to access has not been loaded yet.")
+
+    base = _session_with_pit_stop()
+    session = _UnloadedStatusSession(**vars(base))
+    session.track_status = _status_df(
+        (0.0, "1"), (_PIT_IN_SECONDS - 29, "5"), (_PIT_IN_SECONDS + 800, "1")
+    )
+
+    assert _load(tmp_path, patched_fastf1, session).pit_stops == []

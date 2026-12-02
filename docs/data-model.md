@@ -1,7 +1,7 @@
 # PitWall — Normalized Domain Model (M1)
 
-Design note for M1 (ingestion pipeline), per `CLAUDE.md`'s "design before code" rule. Fills in the
-`docs/data-model.md, TBD` reference left in the M0 scaffold
+Design note for M1 (ingestion pipeline), per `CONTRIBUTING.md`'s "design before code" rule. Fills
+in the `docs/data-model.md, TBD` reference left in the M0 scaffold
 (`pipeline/pitwall_pipeline/providers/__init__.py`).
 
 This defines the schema that sits at the "Normalization → internal schema" step in
@@ -170,10 +170,86 @@ pit_stops(session_id, driver_id, stop_number, lap_number, pit_lane_time_seconds)
 ```
 
 Composite natural keys, not surrogate ids, so ingestion can upsert (`ON CONFLICT DO UPDATE`) instead
-of accumulating duplicates on re-ingestion. No cross-engine foreign key back to Parquet — referential
+of accumulating duplicates on re-ingestion. (Stints are still written that way; pit stops have been
+replaced per session since the H1 correction — see "How ingestion writes stints and pit stops"
+below.) No cross-engine foreign key back to Parquet — referential
 integrity between the two stores is a convention (matching `session_id`/`driver_id` strings), enforced
 by ingestion writing both in the same run, not by a database constraint. Full rationale in
 ADR-0011.
+
+### H1: red-flag pit-stop correction (December 2026)
+
+**Why a red-flag pit-lane entry is not a pit stop.** When a session is suspended (red flag), the
+whole field is directed into the pit lane. FastF1 records that as a `PitInTime` for every car,
+paired with a `PitOutTime` only at the restart — so, read naively, every car makes a "stop" lasting
+the entire stoppage (2024 Monaco GP: 16 such entries of ~2,360 s each). Those entries are the
+session stopping, not a team's pit stop.
+
+**Suspension windows** (`suspension_windows()`, `pitwall_pipeline/normalize.py`) are the union of two
+independent FastF1 status signals, both in session time:
+
+- **Session status:** from an `Aborted` status until the next `Started`, `Finished`, `Finalised` or
+  `Ends`. This keeps a window open after track status returns to clear but before the session
+  actually restarts, when cars still enter the pit lane under the restart procedure.
+- **Track status:** from code `"5"` (red flag) until the next status that is not `"5"`. This catches
+  red flags before the start, which never produce an `Aborted` session status.
+
+A window with no closing status stays open to the end of the session. Windows are start-inclusive
+and end-exclusive: a pit entry at the exact moment the session restarts counts as a normal entry.
+`suspension_windows()` returns an empty list when status data exists but shows no suspension, and
+`None` only when **both** datasets are unavailable, so "no red flags" and "can't tell" stay
+distinct. Status data comes from the same `Session.load()` as the laps; no extra FastF1 request is
+made.
+
+**Rules** (`normalize_pit_stops(..., suspensions=...)`):
+
+- A pit-lane entry **inside** a suspension window is not a pit stop and produces no row.
+- `stop_number` counts genuine stops only, numbered 1..n per driver in lap order, so removing
+  suspension entries leaves no gaps.
+- A genuine stop whose pit-lane interval **spans the start** of a suspension (the red flag came out
+  while the car was in the pit lane) is kept, with `pit_lane_time_seconds = null`: the measured
+  interval includes the stoppage and the real pit-lane time can't be recovered, so none is
+  estimated.
+- No duration threshold is applied. A long stop outside any suspension (for example a 2,486 s
+  garage stop) is genuine and keeps its measured duration.
+- As before H1, `pit_lane_time_seconds` is also `null` when no out-lap follows the in-lap (a car
+  retiring in the pits, or pitting on the final lap).
+
+**When status data is unavailable.** If neither session status nor track status can be read,
+`FastF1Provider` applies no red-flag handling (the pre-H1 behaviour) and logs a warning that any
+pit-lane entries during a red flag will be recorded as pit stops. Either dataset alone is enough to
+apply the rule.
+
+**Every session type.** The rule keys only on status evidence, so it applies identically to
+practice, qualifying, sprint qualifying, sprint and race sessions. In practice and qualifying a red
+flag sends the field back to the garage, so most removed entries come from those sessions (3,726 of
+the 4,169 removed across the December 2026 corpus). A car already in the garage when the red flag
+comes out and leaving after the restart is kept as a genuine stop with an unknown (`null`) duration,
+exactly as in a race.
+
+**Stints and pit stops are separate derived datasets.** `normalize_stints()` derives stints from
+FastF1's `Stint`, `Compound` and `TyreLife` columns; `normalize_pit_stops()` derives pit stops from
+`PitInTime`/`PitOutTime`. H1 changes only pit stops. A tyre change made under a red flag still ends a
+stint, even though the pit-lane entry that carried it is no longer a pit stop, so a driver can have
+more stints than pit stops + 1 (2024 Monaco GP race: LEC has 2 stints and 0 pit stops).
+
+### How ingestion writes stints and pit stops
+
+`ingest_session()` (`pitwall_pipeline/ingest.py`) writes the session's Parquet files first, then
+opens one PostgreSQL connection and calls, in order:
+
+1. `write_stints()` — **upserts** each stint on `(session_id, driver_id, stint_number)` and commits.
+   It deletes nothing, so if re-ingesting a session produces fewer stints than are stored, the old
+   higher-numbered rows remain.
+2. `write_pit_stops(..., session_id=...)` — **replaces** that session's pit stops: deletes every row
+   for `session_id`, then inserts the new list, in one transaction, then commits. Replacement (not
+   upsert) is what removes stops that a re-ingestion no longer produces — after H1, a session whose
+   every stored stop was a suspension entry (2021 Belgian GP) correctly ends up with none. Only that
+   session's rows are touched.
+
+These are **two separate transactions**: stints and pit stops are not replaced together, and a
+failure between them can leave one table updated and the other not. A PostgreSQL error is logged as
+a warning and does not fail ingestion; the Parquet cache is already complete (ADR-0011).
 
 ## M11: no new persisted schema
 
@@ -251,20 +327,21 @@ with no backend or data-layer involvement at all; it has no entry in this docume
 is nothing here for it to touch.
 
 **M17→M18→M19 added caches, not schema — and the distinction is load-bearing, not incidental.**
-`ParquetRepository` (`backend/app/repositories/parquet_repository.py`) now holds, per instance:
+`ParquetRepository` (`backend/app/repositories/parquet_repository.py`) holds:
 
 - a session-lookup index (M17): `session_id -> (session_dir, Session)`,
-- four per-session file caches (M18): the unfiltered contents of `drivers.parquet`,
-  `laps.parquet`, `telemetry.parquet`, `track.parquet`, each read at most once per session,
-- a telemetry driver/lap positional index (M19): `(driver_id, lap_number) -> row positions` into
-  the M18 telemetry cache, built via one `groupby(...).indices` pass at most once per session.
+- per-session file caches (M18): the unfiltered contents of `drivers.parquet`, `laps.parquet` and
+  `track.parquet`, each read at most once per session, per request,
+- each session's telemetry (`telemetry.parquet`, minus the repeated `session_id` column) with its
+  driver/lap positional index (M19): `(driver_id, lap_number) -> row positions`, built via one
+  `groupby(...).indices` pass per load.
 
-All three are **plain Python objects living on one `ParquetRepository` instance, for the lifetime
-of one request** — `app/dependencies.py` constructs a fresh instance per request, with no
-`@lru_cache` and no singleton, so none of this state ever exists in a database, on disk, or across
-more than one request. It is not a schema, not a migration, not a persistent index in the database
-sense of that word — it is exactly as ephemeral as a local variable, just one that happens to
-survive for the duration of one request's several repository calls instead of one function call.
-See `docs/architecture.md` §3 for the same lineage described at the architecture level, and
-`docs/m17-design-review.md`/`docs/m18-design-review.md`/`docs/m19-design-review.md` for the full
-design and correctness record of each stage.
+When M17–M19 shipped, all of these lived on one `ParquetRepository` instance for the lifetime of one
+request. Since ADR-0013, the session index and the telemetry are **shared across requests within
+the backend process**: the index is rebuilt when the processed files change, and telemetry sits in a
+size-bounded least-recently-used cache, both detecting changes by file stamps. The small per-session
+files are still per request. None of this state is persisted anywhere — not to a database, not to
+disk, not across a process restart. It is not a schema, not a migration and not a persistent index
+in the database sense. See `docs/architecture.md` §3 for how the caches work, ADR-0013 for why
+they are shared, and `docs/m17-design-review.md`/`docs/m18-design-review.md`/
+`docs/m19-design-review.md` for the original design and correctness record of each stage.

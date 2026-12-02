@@ -70,7 +70,7 @@ def ingest_session(
     try:
         with get_connection() as conn:
             write_stints(conn, data.stints)
-            write_pit_stops(conn, data.pit_stops)
+            write_pit_stops(conn, data.pit_stops, session_id=data.session.session_id)
     except psycopg.Error:
         logger.warning(
             "Failed to write race-context data (stints/pit stops) to PostgreSQL for %s; "

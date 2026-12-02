@@ -7,7 +7,8 @@ fastf1.core.Session. This is the one place allowed to know FastF1's column
 names and unit quirks (ADR-0005) -- nothing downstream may.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import pandas as pd
@@ -540,7 +541,109 @@ def normalize_stints(laps: pd.DataFrame, *, session_id: str) -> list[Stint]:
     return stints
 
 
-def normalize_pit_stops(laps: pd.DataFrame, *, session_id: str) -> list[PitStop]:
+@dataclass(frozen=True)
+class SuspensionWindow:
+    """A span of session time during which the session was suspended (red
+    flag), in FastF1 session-time `Timedelta`s. `end` is `None` when no
+    later status closed the window (open-ended, e.g. a red flag shown after
+    the chequered flag)."""
+
+    start: pd.Timedelta
+    end: pd.Timedelta | None
+
+    def contains(self, time: pd.Timedelta) -> bool:
+        """Start-inclusive, end-exclusive: a pit entry at the exact instant
+        the session restarts is a race-time entry, not a suspension one."""
+        return self.start <= time and (self.end is None or time < self.end)
+
+
+# Session statuses that end an `Aborted` (suspended) session-status window.
+_SESSION_RESUMED_STATUSES = frozenset({"Started", "Finished", "Finalised", "Ends"})
+_SESSION_SUSPENDED_STATUS = "Aborted"
+# FastF1 track-status code for a red flag.
+_TRACK_STATUS_RED = "5"
+
+
+def _status_rows(status: pd.DataFrame | None) -> list[tuple[pd.Timedelta, str]] | None:
+    """`(Time, Status)` pairs in time order, or None if this status dataset
+    is unavailable (missing, empty, or lacking the expected columns)."""
+    if status is None or status.empty or not {"Time", "Status"} <= set(status.columns):
+        return None
+    rows = [
+        (pd.Timedelta(time), str(value))
+        for time, value in zip(status["Time"], status["Status"], strict=True)
+        if not pd.isna(time)
+    ]
+    rows.sort(key=lambda row: row[0])
+    return rows
+
+
+def _windows_from_status(
+    rows: list[tuple[pd.Timedelta, str]],
+    *,
+    is_start: Callable[[str], bool],
+    is_end: Callable[[str], bool],
+) -> list[SuspensionWindow]:
+    """One window per row satisfying `is_start`, closed by the first later
+    row satisfying `is_end` (open-ended if none). A start row falling inside
+    a window already being tracked doesn't open a second, overlapping one."""
+    windows: list[SuspensionWindow] = []
+    for index, (time, status) in enumerate(rows):
+        if not is_start(status) or any(window.contains(time) for window in windows):
+            continue
+        end = next((later for later, value in rows[index + 1 :] if is_end(value)), None)
+        windows.append(SuspensionWindow(start=time, end=end))
+    return windows
+
+
+def suspension_windows(
+    session_status: pd.DataFrame | None, track_status: pd.DataFrame | None
+) -> list[SuspensionWindow] | None:
+    """Every span during which a session was suspended, as the union of two
+    independent FastF1 signals (both `Time`/`Status` DataFrames, `Time` in
+    session time):
+
+      - session status: `Aborted` until the next Started/Finished/Finalised/
+        Ends -- this keeps a window open after track status returns to
+        AllClear but before the session actually restarts, when cars still
+        enter the pit lane under the restart procedure (e.g. 2023 Australian
+        GP, BOT/SAR/DEV lap 55);
+      - track status: code "5" (red flag) until the next non-"5" status --
+        this catches pre-start red flags, which never produce an `Aborted`
+        session status because the session never reached `Started` (e.g.
+        2025 Miami Sprint, 2025 Belgian GP).
+
+    Returns an empty list when status data is available but shows no
+    suspension, and None only when *both* datasets are unavailable -- so a
+    caller can tell "no red flags" apart from "can't tell".
+    """
+    session_rows = _status_rows(session_status)
+    track_rows = _status_rows(track_status)
+    if session_rows is None and track_rows is None:
+        return None
+
+    windows: list[SuspensionWindow] = []
+    if session_rows is not None:
+        windows += _windows_from_status(
+            session_rows,
+            is_start=lambda status: status == _SESSION_SUSPENDED_STATUS,
+            is_end=lambda status: status in _SESSION_RESUMED_STATUSES,
+        )
+    if track_rows is not None:
+        windows += _windows_from_status(
+            track_rows,
+            is_start=lambda status: status == _TRACK_STATUS_RED,
+            is_end=lambda status: status != _TRACK_STATUS_RED,
+        )
+    return sorted(windows, key=lambda window: window.start)
+
+
+def normalize_pit_stops(
+    laps: pd.DataFrame,
+    *,
+    session_id: str,
+    suspensions: Sequence[SuspensionWindow] | None = None,
+) -> list[PitStop]:
     """Normalize a FastF1 Laps-shaped DataFrame (all drivers) into PitStop records.
 
     FastF1 splits one physical pit stop across two adjacent lap rows for the
@@ -555,8 +658,30 @@ def normalize_pit_stops(laps: pd.DataFrame, *, session_id: str) -> list[PitStop]
     (e.g. a driver retires while in the pits, or pits on the session's final
     lap), `pit_lane_time_seconds` is `None` rather than fabricated.
 
+    Red flags (`suspensions`, from `suspension_windows()`): when a session
+    is suspended the whole field is directed into the pit lane, which
+    FastF1 records as a `PitInTime` for every car, paired with a
+    `PitOutTime` only at the restart -- i.e. a "stop" lasting the entire
+    stoppage (2024 Monaco GP: 16 such entries of ~2,360s each). So:
+
+      - a pit entry *inside* a suspension window is not a pit stop and is
+        skipped; stop numbers count genuine stops only. Any tyre change made
+        under the red flag is still recorded by `normalize_stints` (FastF1's
+        `Stint` column), which this does not touch;
+      - a genuine stop whose pit-lane interval spans the *start* of a
+        suspension (the red flag came out while the car was in the pit lane)
+        is kept, but its `pit_lane_time_seconds` is None -- the measured
+        interval includes the stoppage, and the true pit-lane time cannot be
+        recovered, so none is estimated.
+
+    No duration threshold is used: long stops outside any suspension (e.g. a
+    2,486s garage stop) are genuine and kept with their measured duration.
+    `suspensions=None` (status data unavailable) applies no red-flag
+    handling, i.e. the pre-existing behavior.
+
     Expected columns: Driver, LapNumber, PitInTime, PitOutTime.
     """
+    windows = list(suspensions or [])
     laps_by_driver: dict[str, dict[int, dict[str, Any]]] = {}
     for _, row in laps.iterrows():
         lap_number_raw = row.get("LapNumber")
@@ -575,6 +700,8 @@ def normalize_pit_stops(laps: pd.DataFrame, *, session_id: str) -> list[PitStop]
             pit_in_time = driver_laps[lap_number]["pit_in_time"]
             if pit_in_time is None or pd.isna(pit_in_time):
                 continue
+            if any(window.contains(pit_in_time) for window in windows):
+                continue
             stop_number += 1
 
             pit_lane_time_seconds: float | None = None
@@ -582,7 +709,11 @@ def normalize_pit_stops(laps: pd.DataFrame, *, session_id: str) -> list[PitStop]
             if next_lap is not None:
                 pit_out_time = next_lap["pit_out_time"]
                 if pit_out_time is not None and not pd.isna(pit_out_time):
-                    pit_lane_time_seconds = float((pit_out_time - pit_in_time).total_seconds())
+                    interrupted = any(
+                        pit_in_time < window.start < pit_out_time for window in windows
+                    )
+                    if not interrupted:
+                        pit_lane_time_seconds = float((pit_out_time - pit_in_time).total_seconds())
 
             pit_stops.append(
                 PitStop(

@@ -16,6 +16,7 @@ from pitwall_pipeline.models import (
     Event,
     EventDiscovery,
     NormalizedSessionData,
+    PitStop,
     SessionType,
     TelemetrySample,
     TrackPoint,
@@ -31,6 +32,7 @@ from pitwall_pipeline.normalize import (
     normalize_stints,
     normalize_telemetry,
     resolve_session_identifier,
+    suspension_windows,
 )
 from pitwall_pipeline.providers.base import TelemetryProvider
 from pitwall_pipeline.track import derive_track_points
@@ -46,6 +48,18 @@ def _optional_isoformat(value: Any) -> str | None:
     if value is None or pd.isna(value):
         return None
     return str(value.isoformat())
+
+
+def _optional_status(ff1_session: Any, attribute: str) -> pd.DataFrame | None:
+    """`ff1_session.session_status`/`.track_status`, or None if FastF1 has
+    no such data for this session. FastF1 raises (DataNotLoadedError) rather
+    than returning None for data it couldn't load, so any failure to read
+    the attribute means "unavailable", not an ingestion error."""
+    try:
+        value = getattr(ff1_session, attribute)
+    except Exception:
+        return None
+    return value if isinstance(value, pd.DataFrame) else None
 
 
 def _event_session_names(row: Any) -> list[str | None]:
@@ -134,7 +148,7 @@ class FastF1Provider(TelemetryProvider):
         # Stint/pit-stop data is read from the same Laps frame already
         # fetched above -- no new FastF1 call (M10, ADR-0011).
         stints = normalize_stints(ff1_session.laps, session_id=session.session_id)
-        pit_stops = normalize_pit_stops(ff1_session.laps, session_id=session.session_id)
+        pit_stops = self._normalize_pit_stops(ff1_session, session_id=session.session_id)
 
         telemetry: list[TelemetrySample] = []
         for driver in drivers:
@@ -235,6 +249,28 @@ class FastF1Provider(TelemetryProvider):
                 )
             )
         return discoveries
+
+    @staticmethod
+    def _normalize_pit_stops(ff1_session: Any, *, session_id: str) -> list[PitStop]:
+        """Pit stops with red-flag suspensions handled (normalize_pit_stops'
+        docstring). Session/track status come from the same `load()` call
+        as the laps -- no new FastF1 request. Either dataset alone is used
+        if the other is unavailable; if both are, red-flag handling is
+        skipped (the pre-H1 behavior) and a warning says so, since any red-
+        flag stoppage in this session would then be recorded as pit stops.
+        """
+        windows = suspension_windows(
+            _optional_status(ff1_session, "session_status"),
+            _optional_status(ff1_session, "track_status"),
+        )
+        if windows is None:
+            logger.warning(
+                "No session or track status data for %s; red-flag suspensions cannot be "
+                "identified, so any pit-lane entries during a red flag will be recorded "
+                "as pit stops",
+                session_id,
+            )
+        return normalize_pit_stops(ff1_session.laps, session_id=session_id, suspensions=windows)
 
     @staticmethod
     def _derive_track_points(

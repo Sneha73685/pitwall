@@ -23,6 +23,7 @@ production code needed to change to make this possible.
 from collections.abc import Iterator
 from urllib.parse import urlsplit
 
+import psycopg
 import pytest
 
 from pitwall_pipeline.db import get_connection
@@ -151,7 +152,7 @@ def test_write_stints_empty_list_is_a_no_op() -> None:
 
 def test_write_pit_stops_inserts_rows() -> None:
     with get_connection() as conn:
-        write_pit_stops(conn, [_pit_stop()])
+        write_pit_stops(conn, [_pit_stop()], session_id=SESSION_ID)
 
     rows = _all_pit_stops()
     assert rows == [(SESSION_ID, "VER", 1, 17, 25.088)]
@@ -159,16 +160,20 @@ def test_write_pit_stops_inserts_rows() -> None:
 
 def test_write_pit_stops_is_idempotent() -> None:
     with get_connection() as conn:
-        write_pit_stops(conn, [_pit_stop()])
-        write_pit_stops(conn, [_pit_stop()])
+        write_pit_stops(conn, [_pit_stop()], session_id=SESSION_ID)
+        write_pit_stops(conn, [_pit_stop()], session_id=SESSION_ID)
 
     assert len(_all_pit_stops()) == 1
 
 
 def test_write_pit_stops_upsert_updates_changed_fields() -> None:
     with get_connection() as conn:
-        write_pit_stops(conn, [_pit_stop()])
-        write_pit_stops(conn, [_pit_stop(lap_number=18, pit_lane_time_seconds=None)])
+        write_pit_stops(conn, [_pit_stop()], session_id=SESSION_ID)
+        write_pit_stops(
+            conn,
+            [_pit_stop(lap_number=18, pit_lane_time_seconds=None)],
+            session_id=SESSION_ID,
+        )
 
     rows = _all_pit_stops()
     assert len(rows) == 1
@@ -187,8 +192,100 @@ def test_write_pit_stops_multiple_stops_same_driver() -> None:
                 _pit_stop(stop_number=1, lap_number=17),
                 _pit_stop(stop_number=2, lap_number=37),
             ],
+            session_id=SESSION_ID,
         )
 
     rows = _all_pit_stops()
     assert [r[2] for r in rows] == [1, 2]
     assert [r[3] for r in rows] == [17, 37]
+
+
+# --- H1: write_pit_stops replaces one session's rows ---
+
+OTHER_SESSION_ID = "2023_singapore_grand_prix_race"
+
+
+def test_write_pit_stops_rewrite_with_fewer_stops_removes_stale_rows() -> None:
+    """The H1 data-correctness case: a session first written with red-flag
+    suspension entries counted as stops (stop numbers 1-3), then rewritten
+    with only its genuine stop. An upsert would leave stops 2 and 3 behind."""
+    with get_connection() as conn:
+        write_pit_stops(
+            conn,
+            [
+                _pit_stop(stop_number=1, lap_number=1, pit_lane_time_seconds=2393.8),
+                _pit_stop(stop_number=2, lap_number=15, pit_lane_time_seconds=24.3),
+                _pit_stop(stop_number=3, lap_number=40, pit_lane_time_seconds=23.9),
+            ],
+            session_id=SESSION_ID,
+        )
+        write_pit_stops(
+            conn,
+            [_pit_stop(stop_number=1, lap_number=15, pit_lane_time_seconds=24.3)],
+            session_id=SESSION_ID,
+        )
+
+    assert _all_pit_stops() == [(SESSION_ID, "VER", 1, 15, 24.3)]
+
+
+def test_write_pit_stops_empty_list_clears_the_session() -> None:
+    """2021 Belgian GP: every stored stop was a red-flag suspension entry,
+    so the corrected list is empty -- its stale rows must still go."""
+    with get_connection() as conn:
+        write_pit_stops(conn, [_pit_stop(), _pit_stop(driver_id="HAM")], session_id=SESSION_ID)
+        write_pit_stops(conn, [], session_id=SESSION_ID)
+
+    assert _all_pit_stops() == []
+
+
+def test_write_pit_stops_preserves_other_sessions_rows() -> None:
+    with get_connection() as conn:
+        write_pit_stops(
+            conn,
+            [
+                _pit_stop(session_id=OTHER_SESSION_ID, stop_number=1),
+                _pit_stop(session_id=OTHER_SESSION_ID, stop_number=2, lap_number=40),
+            ],
+            session_id=OTHER_SESSION_ID,
+        )
+        write_pit_stops(conn, [_pit_stop()], session_id=SESSION_ID)
+        write_pit_stops(conn, [], session_id=SESSION_ID)
+
+    assert _all_pit_stops() == [
+        (OTHER_SESSION_ID, "VER", 1, 17, 25.088),
+        (OTHER_SESSION_ID, "VER", 2, 40, 25.088),
+    ]
+
+
+def test_write_pit_stops_failed_insert_rolls_back_the_delete() -> None:
+    """Delete and inserts are one transaction: a duplicate (driver,
+    stop_number) in the new list makes the second insert fail, and the
+    session's previously stored rows must survive intact."""
+    with get_connection() as conn:
+        write_pit_stops(
+            conn,
+            [_pit_stop(stop_number=1), _pit_stop(stop_number=2, lap_number=37)],
+            session_id=SESSION_ID,
+        )
+
+    with get_connection() as conn, pytest.raises(psycopg.errors.UniqueViolation):
+        write_pit_stops(
+            conn,
+            [_pit_stop(stop_number=1, lap_number=5), _pit_stop(stop_number=1, lap_number=6)],
+            session_id=SESSION_ID,
+        )
+
+    assert _all_pit_stops() == [
+        (SESSION_ID, "VER", 1, 17, 25.088),
+        (SESSION_ID, "VER", 2, 37, 25.088),
+    ]
+
+
+def test_write_pit_stops_rejects_stops_from_another_session_without_writing() -> None:
+    with get_connection() as conn:
+        write_pit_stops(conn, [_pit_stop()], session_id=SESSION_ID)
+
+    with get_connection() as conn, pytest.raises(ValueError, match=OTHER_SESSION_ID):
+        write_pit_stops(conn, [_pit_stop(session_id=OTHER_SESSION_ID)], session_id=SESSION_ID)
+
+    assert _all_pit_stops() == [(SESSION_ID, "VER", 1, 17, 25.088)]
