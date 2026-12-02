@@ -109,6 +109,12 @@ describe("buildPositionTrendChartOption", () => {
     expect(option.yAxis).toMatchObject({ inverse: true });
   });
 
+  it("uses a single-row scrolling legend so 20 drivers cannot wrap into the plot", () => {
+    const option = buildPositionTrendChartOption([driver()]);
+
+    expect(option.legend).toMatchObject({ type: "scroll", top: 0 });
+  });
+
   it("uses only type: line series", () => {
     const option = buildPositionTrendChartOption([driver()]);
 

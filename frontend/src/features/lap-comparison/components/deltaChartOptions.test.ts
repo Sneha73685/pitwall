@@ -92,6 +92,18 @@ describe("buildDeltaChartOption", () => {
     expect(aAheadSeries.markLine?.data).toEqual([{ yAxis: 0 }]);
   });
 
+  it("pins the legend to the top so it cannot overlap the x-axis name", () => {
+    const option = buildDeltaChartOption(comparison());
+
+    expect((option.legend as { top?: number }).top).toBe(0);
+  });
+
+  it("hides colliding distance labels on narrow charts", () => {
+    const option = buildDeltaChartOption(comparison());
+
+    expect(option.xAxis).toMatchObject({ axisLabel: { hideOverlap: true } });
+  });
+
   describe("with corners (M22, docs/m22-design-review.md §8)", () => {
     it("adds a markArea with the exact corner distances", () => {
       const corners = [

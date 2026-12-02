@@ -65,10 +65,20 @@ export function buildPositionTrendChartOption(drivers: DriverSummary[]): ECharts
       axisLine: { lineStyle: { color: "#3a4453" } },
       splitLine: { lineStyle: { color: "#232a35" } },
     },
+    // One entry per driver (up to ~20). A plain legend wraps onto as many
+    // rows as the width needs and runs into the plot, whose `top: 40` only
+    // leaves room for one. "scroll" keeps it to that single row at any
+    // width, paging the rest behind arrows; toggling series still works.
     legend: {
+      type: "scroll",
       data: withPositions.map((driver) => driver.driver),
       textStyle: { color: "#90a0b3" },
       top: 0,
+      left: 70,
+      right: 20,
+      pageIconColor: "#90a0b3",
+      pageIconInactiveColor: "#3a4453",
+      pageTextStyle: { color: "#90a0b3" },
     },
     tooltip: {
       trigger: "axis",

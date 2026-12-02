@@ -140,7 +140,9 @@ export function buildChartOption(
       name: index === lastIndex ? "Distance (m)" : undefined,
       nameLocation: "middle",
       nameGap: 25,
-      axisLabel: { show: index === lastIndex },
+      // hideOverlap: ticks are chosen by value, not pixel width, so narrow
+      // charts would otherwise draw colliding distance labels.
+      axisLabel: { show: index === lastIndex, hideOverlap: true },
       axisTick: { show: index === lastIndex },
       axisLine: { lineStyle: { color: "#3a4453" } },
       splitLine: { lineStyle: { color: "#232a35" } },

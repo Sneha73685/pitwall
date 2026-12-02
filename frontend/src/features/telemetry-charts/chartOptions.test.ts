@@ -34,6 +34,21 @@ describe("buildChartOption", () => {
     ]);
   });
 
+  it("shows distance labels only on the bottom axis, hiding any that would collide", () => {
+    const option = buildChartOption([sample()]);
+    const xAxes = option.xAxis as { axisLabel: { show: boolean; hideOverlap?: boolean } }[];
+
+    expect(xAxes.map((axis) => axis.axisLabel.show)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+    ]);
+    expect(xAxes.at(-1)?.axisLabel.hideOverlap).toBe(true);
+  });
+
   it("pairs every channel value with its sample's distance", () => {
     const samples = [
       sample({ distance_m: 0, speed_kph: 100 }),

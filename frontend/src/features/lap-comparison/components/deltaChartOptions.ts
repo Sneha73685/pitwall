@@ -68,6 +68,9 @@ export function buildDeltaChartOption(
       name: "Distance (m)",
       nameLocation: "middle",
       nameGap: 25,
+      // Ticks are chosen by value, not by pixel width, so on a narrow chart
+      // labels like "1,000" and "1,500" collide; drop only the ones that do.
+      axisLabel: { hideOverlap: true },
       axisLine: { lineStyle: { color: "#3a4453" } },
       splitLine: { lineStyle: { color: "#232a35" } },
     },
@@ -79,7 +82,10 @@ export function buildDeltaChartOption(
       axisLine: { lineStyle: { color: "#3a4453" } },
       splitLine: { lineStyle: { color: "#232a35" } },
     },
-    legend: { data: ["Lap A ahead", "Lap B ahead"], textStyle: { color: "#90a0b3" } },
+    // `top: 0` is explicit because ECharts 6 moved the default legend to
+    // the bottom, where it collides with the "Distance (m)" axis name. The
+    // grid's `top: 40` leaves room for it, as in the other charts' options.
+    legend: { data: ["Lap A ahead", "Lap B ahead"], textStyle: { color: "#90a0b3" }, top: 0 },
     tooltip: {
       trigger: "axis",
       backgroundColor: "#1a2029",
