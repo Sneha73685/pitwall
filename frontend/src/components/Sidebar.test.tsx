@@ -206,4 +206,71 @@ describe("Sidebar", () => {
     expect(screen.getByRole("link", { name: "Events" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Sessions" })).toBeInTheDocument();
   });
+
+  describe("on a directly opened URL (nothing clicked, empty store)", () => {
+    function renderSidebarAt(path: string) {
+      return render(
+        <MemoryRouter initialEntries={[path]}>
+          <Sidebar />
+        </MemoryRouter>,
+      );
+    }
+
+    it("restores the session's links from a session URL", () => {
+      renderSidebarAt("/sessions/2024_monaco_grand_prix_race/analytics");
+
+      expect(screen.getByRole("link", { name: "Drivers" })).toHaveAttribute(
+        "href",
+        "/sessions/2024_monaco_grand_prix_race",
+      );
+      expect(screen.getByRole("link", { name: "Session Analytics" })).toHaveAttribute(
+        "href",
+        "/sessions/2024_monaco_grand_prix_race/analytics",
+      );
+      expect(screen.queryByRole("link", { name: "Laps" })).not.toBeInTheDocument();
+    });
+
+    it("restores driver and lap links from a track-map URL", () => {
+      renderSidebarAt("/sessions/2024_monaco_grand_prix_race/drivers/LEC/laps/10");
+
+      expect(screen.getByRole("link", { name: "Laps" })).toHaveAttribute(
+        "href",
+        "/sessions/2024_monaco_grand_prix_race/drivers/LEC",
+      );
+      expect(screen.getByRole("link", { name: "Track Map" })).toHaveAttribute(
+        "href",
+        "/sessions/2024_monaco_grand_prix_race/drivers/LEC/laps/10",
+      );
+    });
+
+    it("prefers the URL's session over a different one left in the store", () => {
+      useSelectionStore.setState({
+        ...DEFAULTS,
+        season: 2021,
+        eventId: "2021_belgian_grand_prix",
+        sessionId: "2021_belgian_grand_prix_race",
+        driverId: "VER",
+      });
+
+      renderSidebarAt("/sessions/2024_monaco_grand_prix_race/analytics");
+
+      expect(screen.getByRole("link", { name: "Drivers" })).toHaveAttribute(
+        "href",
+        "/sessions/2024_monaco_grand_prix_race",
+      );
+      // The stored driver and event belong to the other session.
+      expect(screen.queryByRole("link", { name: "Laps" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Events" })).not.toBeInTheDocument();
+    });
+
+    it("restores the Events link from a season URL", () => {
+      renderSidebarAt("/seasons/2024/events/2024_monaco_grand_prix");
+
+      expect(screen.getByRole("link", { name: "Events" })).toHaveAttribute("href", "/seasons/2024");
+      expect(screen.getByRole("link", { name: "Sessions" })).toHaveAttribute(
+        "href",
+        "/seasons/2024/events/2024_monaco_grand_prix",
+      );
+    });
+  });
 });

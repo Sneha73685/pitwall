@@ -31,6 +31,9 @@ describe("App", () => {
     vi.restoreAllMocks();
     // The root route ("/") now renders SeasonListPage (M12 Phase 5).
     vi.spyOn(client, "listSeasons").mockResolvedValue([]);
+    // App restores a session URL's season/event via getSession; tests that
+    // care about the session's details override this.
+    vi.spyOn(client, "getSession").mockRejectedValue(new Error("not mocked"));
   });
 
   it("renders the disclaimer", async () => {
@@ -80,6 +83,36 @@ describe("App", () => {
     );
 
     expect(screen.getByTestId("selected-session")).toHaveTextContent("none");
+    await waitFor(() => expect(screen.getByTestId("backend-status")).toHaveTextContent("online"));
+  });
+
+  it("derives the selected session from the URL when a session page is opened directly", async () => {
+    vi.spyOn(client, "getHealth").mockResolvedValue({ status: "ok", service: "pitwall-backend" });
+    vi.spyOn(client, "getDriverStintPace").mockResolvedValue({
+      session_id: "2024_monaco_grand_prix_race",
+      driver_id: "LEC",
+      laps: [],
+      stints: [],
+    });
+
+    renderAppAt("/sessions/2024_monaco_grand_prix_race/drivers/LEC/stint-pace");
+
+    expect(screen.getByTestId("selected-session")).toHaveTextContent(
+      "Selected session: 2024_monaco_grand_prix_race",
+    );
+    await waitFor(() => expect(screen.getByTestId("backend-status")).toHaveTextContent("online"));
+  });
+
+  it("derives the selected session from a bare /sessions/:sessionId URL", async () => {
+    vi.spyOn(client, "getHealth").mockResolvedValue({ status: "ok", service: "pitwall-backend" });
+    vi.spyOn(client, "listDrivers").mockResolvedValue([]);
+    vi.spyOn(client, "getSession").mockRejectedValue(new Error("not needed"));
+
+    renderAppAt("/sessions/2021_belgian_grand_prix_race");
+
+    expect(screen.getByTestId("selected-session")).toHaveTextContent(
+      "Selected session: 2021_belgian_grand_prix_race",
+    );
     await waitFor(() => expect(screen.getByTestId("backend-status")).toHaveTextContent("online"));
   });
 

@@ -29,10 +29,16 @@
   flex-direction: column;
   align-items: flex-end;
   gap: var(--pw-space-1);
+  /* Let a long status line (two compared session names) wrap within the
+     header instead of widening it. */
+  min-width: 0;
+  max-width: 100%;
 }
 
 .statusLine {
   font-size: var(--pw-text-xs);
   color: var(--pw-text-secondary);
   font-family: var(--pw-font-mono);
+  text-align: right;
+  overflow-wrap: anywhere;
 }

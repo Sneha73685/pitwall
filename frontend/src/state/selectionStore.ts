@@ -12,17 +12,26 @@
  */
 import { create } from "zustand";
 
-export interface SelectionState {
+export interface Selection {
   season: number | null;
   eventId: string | null;
   sessionId: string | null;
   driverId: string | null;
   lapId: string | null;
+}
+
+export interface SelectionState extends Selection {
   setSeason: (season: number | null) => void;
   setEvent: (eventId: string | null) => void;
   setSession: (sessionId: string | null) => void;
   setDriver: (driverId: string | null) => void;
   setLap: (lapId: string | null) => void;
+  /**
+   * Overwrite exactly the given fields, without the setters' cascade of
+   * clearing everything below. For restoring a selection read from the URL
+   * (state/routeSelection.ts), where several levels arrive at once.
+   */
+  restore: (selection: Partial<Selection>) => void;
 }
 
 export const useSelectionStore = create<SelectionState>((set) => ({
@@ -37,4 +46,5 @@ export const useSelectionStore = create<SelectionState>((set) => ({
   setSession: (sessionId) => set({ sessionId, driverId: null, lapId: null }),
   setDriver: (driverId) => set({ driverId, lapId: null }),
   setLap: (lapId) => set({ lapId }),
+  restore: (selection) => set(selection),
 }));

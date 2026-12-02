@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, Route, Routes } from "react-router-dom";
 import { getHealth } from "./api/client";
 import { AppShell } from "./components/AppShell";
+import { SelectedSessionStatus } from "./components/SelectedSessionStatus";
 import { StatusChip } from "./components/StatusChip";
 import { DriverPaceTrendComparisonPage } from "./features/driver-trends/DriverPaceTrendComparisonPage";
 import { DriverSeasonPaceTrendPage } from "./features/driver-trends/DriverSeasonPaceTrendPage";
@@ -19,7 +20,7 @@ import { StintComparisonPage } from "./features/stint-comparison/StintComparison
 import { TrackMapPage } from "./features/track-map/TrackMapPage";
 import { StintPacePage } from "./features/tyre-performance/StintPacePage";
 import { TyrePerformancePage } from "./features/tyre-performance/TyrePerformancePage";
-import { useSelectionStore } from "./state/selectionStore";
+import { useSyncSelectionWithRoute } from "./state/routeSelection";
 import styles from "./App.module.css";
 
 type BackendStatus = "checking" | "online" | "offline";
@@ -81,7 +82,9 @@ type BackendStatus = "checking" | "online" | "offline";
  */
 function App() {
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
-  const sessionId = useSelectionStore((state) => state.sessionId);
+  // Keeps the selection store in line with the URL, so refreshes and shared
+  // links restore the header and sidebar context (state/routeSelection.ts).
+  useSyncSelectionWithRoute();
 
   useEffect(() => {
     getHealth()
@@ -109,9 +112,7 @@ function App() {
             <p data-testid="backend-status" className={styles.statusLine}>
               Backend status: <StatusChip tone={statusTone}>{backendStatus}</StatusChip>
             </p>
-            <p data-testid="selected-session" className={styles.statusLine}>
-              Selected session: {sessionId ?? "none"}
-            </p>
+            <SelectedSessionStatus className={styles.statusLine} />
           </div>
         </div>
       }

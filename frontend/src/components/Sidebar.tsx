@@ -1,11 +1,12 @@
 import { NavLink } from "react-router-dom";
-import { useSelectionStore } from "../state/selectionStore";
+import { useActiveSelection } from "../state/routeSelection";
 import styles from "./Sidebar.module.css";
 
 /**
- * Contextual navigation trail driven entirely by the existing
- * selectionStore (read-only -- per ADR-0007, `season`/`eventId` were added
- * to that same store in M12 Phase 5, not a new one) so users can jump
+ * Contextual navigation trail driven by the active selection -- the current
+ * route's, falling back to the selectionStore on routes that name none
+ * (`useActiveSelection`; per ADR-0007, `season`/`eventId` were added to
+ * that same store in M12 Phase 5, not a new one) -- so users can jump
  * between Seasons/Events/Sessions/Drivers/Laps/Track Map/Compare/Analytics/
  * Tyre Performance for their current selection without losing context.
  *
@@ -30,11 +31,9 @@ import styles from "./Sidebar.module.css";
  * link is reordered or modified.
  */
 export function Sidebar() {
-  const season = useSelectionStore((state) => state.season);
-  const eventId = useSelectionStore((state) => state.eventId);
-  const sessionId = useSelectionStore((state) => state.sessionId);
-  const driverId = useSelectionStore((state) => state.driverId);
-  const lapId = useSelectionStore((state) => state.lapId);
+  // Read from the URL first (state/routeSelection.ts), so a refreshed or
+  // shared session link shows the same trail as clicking through to it.
+  const { season, eventId, sessionId, driverId, lapId } = useActiveSelection();
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     isActive ? `${styles.link} ${styles.active}` : styles.link;
