@@ -488,6 +488,7 @@ PITWALL_REAL_DATA_VALIDATION=1 uv run pytest tests/test_lap_comparison_real_data
 | [`docs/success-metrics.md`](docs/success-metrics.md) | What "done" meant for each planned version |
 | [`docs/backlog.md`](docs/backlog.md) | Known issues and technical debt not tied to any milestone |
 | [`docs/adr/`](docs/adr/) | The 13 Architecture Decision Records — why, not just what |
+| [`docs/runbooks/`](docs/runbooks/) | Operational procedures, e.g. rebuilding the PostgreSQL race-context tables |
 | [`docs/m47-design-review.md`](docs/m47-design-review.md) | The portfolio-finalization decision and its evidence |
 | Milestone design reviews (`docs/m{N}-design-review.md`) | The detailed, per-milestone historical implementation record |
 | [`CHANGELOG.md`](CHANGELOG.md) | Notable changes, grouped by milestone |
